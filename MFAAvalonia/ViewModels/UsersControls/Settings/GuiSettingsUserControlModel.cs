@@ -6,11 +6,13 @@ using Avalonia.Styling;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using MFAAvalonia.Configuration;
+using MFAAvalonia.Controls;
 using MFAAvalonia.Extensions;
 using MFAAvalonia.Helper;
 using MFAAvalonia.Helper.Converters;
 using MFAAvalonia.ViewModels.Other;
 using MFAAvalonia.Views.UserControls;
+using Newtonsoft.Json.Linq;
 using SukiUI;
 using SukiUI.Dialogs;
 using SukiUI.Enums;
@@ -38,12 +40,16 @@ public partial class GuiSettingsUserControlModel : ViewModelBase
     [ObservableProperty] private SukiBackgroundStyle _backgroundStyle =
         ConfigurationManager.Current.GetValue(ConfigurationKeys.BackgroundStyle, SukiBackgroundStyle.GradientSoft, SukiBackgroundStyle.GradientSoft, new UniversalEnumConverter<SukiBackgroundStyle>());
 
-    [ObservableProperty] private ThemeVariant _baseTheme;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsLightBackground), nameof(BackgroundImageStrength), nameof(BackgroundImageMode),
+        nameof(IsBackgroundPlacementEnabled), nameof(BackgroundImagePlacementHint),
+        nameof(BackgroundImageStrengthTitle), nameof(BackgroundImageStrengthDescription))]
+    private ThemeVariant _baseTheme;
 
     [ObservableProperty] private SukiColorTheme _currentColorTheme;
     [ObservableProperty] private AvaloniaList<ThemeItemViewModel> _themeItems;
 
-    public readonly IList<SukiColorTheme> OtherColorThemes = ConfigurationManager.Current.GetValue(ConfigurationKeys.OtherColorTheme, new List<SukiColorTheme>());
+    private List<SukiColorTheme> OtherColorThemes { get; set; } = new();
 
     public IAvaloniaReadOnlyList<SupportedLanguage> SupportedLanguages { get; set; }
 
@@ -55,15 +61,121 @@ public partial class GuiSettingsUserControlModel : ViewModelBase
     partial void OnEnableToastNotificationChanged(bool value) => HandlePropertyChanged(ConfigurationKeys.EnableToastNotification, value);
 
     // Background Image properties
-    [ObservableProperty] private string? _backgroundImagePath =
-        ConfigurationManager.Current.GetValue(ConfigurationKeys.BackgroundImagePath, string.Empty);
+    private bool _applyingBackground;
+    private string? _loadedBackgroundPath;
+    public bool HasBackgroundUserValues => BackgroundDefaults.Keys.Any(ConfigurationManager.Current.ContainsKey);
+
+    [ObservableProperty] private string? _backgroundImagePath = string.Empty;
 
     [ObservableProperty] private Bitmap? _backgroundImage;
 
-    [ObservableProperty] private double _backgroundImageOpacity =
-        ConfigurationManager.Current.GetValue(ConfigurationKeys.BackgroundImageOpacity, 0.2);
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsWindowBackgroundVisible), nameof(IsContentBackgroundVisible))]
+    private bool _backgroundImageExtendToTitleBar;
 
-    [ObservableProperty] private bool _hasBackgroundImage;
+    public bool IsWindowBackgroundVisible => HasBackgroundImage && BackgroundImageExtendToTitleBar;
+    public bool IsContentBackgroundVisible => HasBackgroundImage && !BackgroundImageExtendToTitleBar;
+    public bool CanExtendBackgroundToTitleBar => HasBackgroundImage && !OperatingSystem.IsAndroid() && !OperatingSystem.IsIOS();
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(BackgroundImageStrength))]
+    private double _backgroundImageOpacity;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(BackgroundImageStrength))]
+    private double _backgroundImageLightOpacity;
+
+    private ScenicImageMode _lightImageMode;
+    private ScenicImageMode _darkImageMode;
+
+    public bool IsLightBackground => BaseTheme == ThemeVariant.Light;
+    public bool IsBackgroundPlacementEnabled => BackgroundImageMode == ScenicImageMode.SideBlend;
+    public string BackgroundImagePlacementHint => (IsBackgroundPlacementEnabled
+        ? LangKeys.BackgroundImagePlacementDescription : LangKeys.BackgroundImagePlacementDisabledDescription).ToLocalization();
+    public string BackgroundImageStrengthTitle => (IsLightBackground
+        ? LangKeys.BackgroundImageLightOpacityTitle : LangKeys.BackgroundImageOpacityTitle).ToLocalization();
+    public string BackgroundImageStrengthDescription => (IsLightBackground
+        ? LangKeys.BackgroundImageLightOpacityDescription : LangKeys.BackgroundImageOpacityDescription).ToLocalization();
+
+    public double BackgroundImageStrength
+    {
+        get => IsLightBackground ? BackgroundImageLightOpacity : BackgroundImageOpacity;
+        set
+        {
+            if (IsLightBackground) BackgroundImageLightOpacity = value;
+            else BackgroundImageOpacity = value;
+        }
+    }
+
+    public ScenicImageMode BackgroundImageMode
+    {
+        get => IsLightBackground ? _lightImageMode : _darkImageMode;
+        set
+        {
+            if (_applyingBackground || value == BackgroundImageMode) return;
+            SaveBackgroundValue(IsLightBackground ? ConfigurationKeys.BackgroundImageLightMode
+                : ConfigurationKeys.BackgroundImageDarkMode, value.ToString());
+        }
+    }
+
+    public void ApplyBackgroundSettings()
+    {
+        var config = ConfigurationManager.Current;
+        var owner = ConfigurationManager.SelectedDesktopProfile;
+        var values = config.GetEffectiveValues(owner);
+        if (owner != null && BackgroundDefaults.Keys.Any(values.ContainsKey)
+            && ConfigurationManager.Background.CreateMigration(values) is { } migration
+            && owner.TryCommitProfileBackground(migration))
+            values = migration.Values;
+        var settings = ConfigurationManager.Background.Resolve(values);
+        _applyingBackground = true;
+        try
+        {
+            BackgroundImagePath = settings.ImagePath;
+            BackgroundImageExtendToTitleBar = settings.ExtendToTitleBar;
+            BackgroundImageOpacity = settings.Opacity;
+            BackgroundImageLightOpacity = settings.LightOpacity;
+            BackgroundImagePlacement = settings.Placement;
+            BackgroundImageBlurRadius = settings.BlurRadius;
+            _lightImageMode = settings.LightMode;
+            _darkImageMode = settings.DarkMode;
+            OnPropertyChanged(nameof(BackgroundImageMode));
+            OnPropertyChanged(nameof(BackgroundImageStrength));
+            OnPropertyChanged(nameof(IsBackgroundPlacementEnabled));
+            OnPropertyChanged(nameof(BackgroundImagePlacementHint));
+        }
+        finally { _applyingBackground = false; }
+        LoadBackgroundImage();
+        OnPropertyChanged(nameof(HasBackgroundUserValues));
+        RestoreDefaultBackgroundCommand.NotifyCanExecuteChanged();
+    }
+
+    private void SaveBackgroundValue(string key, object value)
+    {
+        if (_applyingBackground) return;
+        var config = ConfigurationManager.Current;
+        config.TryCommitSelectedBackground(ConfigurationManager.Background.CreateUserChange(
+            config.GetEffectiveValues(ConfigurationManager.SelectedDesktopProfile), key, value));
+        ApplyBackgroundSettings();
+    }
+
+    [ObservableProperty] private BackgroundPlacement _backgroundImagePlacement;
+
+    [ObservableProperty] private double _backgroundImageBlurRadius;
+
+    [RelayCommand(CanExecute = nameof(HasBackgroundUserValues))]
+    private void RestoreDefaultBackground()
+    {
+        if (Instances.RootViewModel.IsRunning) return;
+        var config = ConfigurationManager.Current;
+        config.TryCommitSelectedBackground(ConfigurationManager.Background.CreateUserChange(
+            config.GetEffectiveValues(ConfigurationManager.SelectedDesktopProfile)));
+        ApplyBackgroundSettings();
+    }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsWindowBackgroundVisible), nameof(IsContentBackgroundVisible), nameof(CanExtendBackgroundToTitleBar))]
+    private bool _hasBackgroundImage;
 // Font Scale properties
     [ObservableProperty] private double _fontScale =
         ConfigurationManager.Current.GetValue(ConfigurationKeys.FontScale, FontService.DefaultScale);
@@ -72,13 +184,23 @@ public partial class GuiSettingsUserControlModel : ViewModelBase
 
     partial void OnBackgroundImagePathChanged(string? value)
     {
-        HandlePropertyChanged(ConfigurationKeys.BackgroundImagePath, value ?? string.Empty);
-        LoadBackgroundImage();
+        SaveBackgroundValue(ConfigurationKeys.BackgroundImagePath, value ?? string.Empty);
     }
 
     partial void OnBackgroundImageOpacityChanged(double value) =>
-        HandlePropertyChanged(ConfigurationKeys.BackgroundImageOpacity, value);
+        SaveBackgroundValue(ConfigurationKeys.BackgroundImageOpacity, value);
 
+    partial void OnBackgroundImageExtendToTitleBarChanged(bool value) =>
+        SaveBackgroundValue(ConfigurationKeys.BackgroundImageExtendToTitleBar, value);
+
+    partial void OnBackgroundImageLightOpacityChanged(double value) =>
+        SaveBackgroundValue(ConfigurationKeys.BackgroundImageLightOpacity, value);
+
+    partial void OnBackgroundImagePlacementChanged(BackgroundPlacement value) =>
+        SaveBackgroundValue(ConfigurationKeys.BackgroundImagePlacement, value.ToString());
+
+    partial void OnBackgroundImageBlurRadiusChanged(double value) =>
+        SaveBackgroundValue(ConfigurationKeys.BackgroundImageBlurRadius, value);
 
     partial void OnFontScaleChanged(double value)
     {
@@ -90,25 +212,7 @@ public partial class GuiSettingsUserControlModel : ViewModelBase
     {
         SupportedLanguages = new AvaloniaList<SupportedLanguage>(LanguageHelper.SupportedLanguages);
         AvailableBackgroundStyles = new AvaloniaList<SukiBackgroundStyle>(Enum.GetValues<SukiBackgroundStyle>());
-        foreach (var color in OtherColorThemes)
-        {
-            if (_theme.ColorThemes.All(theme => theme.DisplayName != color.DisplayName))
-                _theme.AddColorTheme(color);
-        }
-
-        CurrentColorTheme = ConfigurationManager.Current.GetValue(ConfigurationKeys.ColorTheme, _theme.ColorThemes.First(t => t.DisplayName.Equals("orange", StringComparison.OrdinalIgnoreCase)));
-
-        BaseTheme =
-            ConfigurationManager.Current.GetValue(ConfigurationKeys.BaseTheme, ThemeVariant.Light, new Dictionary<object, ThemeVariant>
-            {
-                ["Dark"] = ThemeVariant.Dark,
-                ["Light"] = ThemeVariant.Light,
-            });
-
-        CurrentLanguage = LanguageHelper.CurrentLanguage;
-        ThemeItems = new AvaloniaList<ThemeItemViewModel>(
-            _theme.ColorThemes.ToList().Select(t => new ThemeItemViewModel(t, this))
-        );
+        ConfigurationManager.ApplyProfilePreferences(ApplyProfilePreferences);
 
         _theme.OnColorThemeChanged += theme =>
         {
@@ -121,34 +225,66 @@ public partial class GuiSettingsUserControlModel : ViewModelBase
         LanguageHelper.LanguageChanged += (sender, args) =>
         {
             CurrentLanguage = args.Value.Key;
+            OnPropertyChanged(nameof(BackgroundImageStrengthTitle));
+            OnPropertyChanged(nameof(BackgroundImageStrengthDescription));
+            OnPropertyChanged(nameof(BackgroundImagePlacementHint));
         };
 
-        // Load background image if path exists
-        LoadBackgroundImage();
+    }
+
+    internal void ApplyProfilePreferences()
+    {
+        var config = ConfigurationManager.Current;
+        foreach (var color in OtherColorThemes)
+            if (_theme.ColorThemes.Contains(color)) _theme.RemoveColorTheme(color);
+        OtherColorThemes = config.GetValue(ConfigurationKeys.OtherColorTheme, new List<SukiColorTheme>());
+        foreach (var color in OtherColorThemes)
+            if (_theme.ColorThemes.All(theme => !string.Equals(theme.DisplayName, color.DisplayName, StringComparison.OrdinalIgnoreCase)))
+                _theme.AddColorTheme(color);
+
+        CurrentColorTheme = FindColorThemeFromConfig();
+        BaseTheme = config.GetValue(ConfigurationKeys.BaseTheme, ThemeVariant.Light, new Dictionary<object, ThemeVariant>
+        {
+            ["Dark"] = ThemeVariant.Dark,
+            ["Light"] = ThemeVariant.Light
+        });
+        CurrentLanguage = LanguageHelper.CurrentLanguage;
+        BackgroundAnimations = config.GetValue(ConfigurationKeys.BackgroundAnimations, false);
+        BackgroundTransitions = config.GetValue(ConfigurationKeys.BackgroundTransitions, false);
+        BackgroundStyle = config.GetValue(ConfigurationKeys.BackgroundStyle, SukiBackgroundStyle.GradientSoft,
+            SukiBackgroundStyle.GradientSoft, new UniversalEnumConverter<SukiBackgroundStyle>());
+        ShouldMinimizeToTray = config.GetValue(ConfigurationKeys.ShouldMinimizeToTray, false);
+        EnableToastNotification = config.GetValue(ConfigurationKeys.EnableToastNotification, true);
+        FontScale = config.GetValue(ConfigurationKeys.FontScale, FontService.DefaultScale);
+        ThemeItems = new AvaloniaList<ThemeItemViewModel>(
+            _theme.ColorThemes.Select(theme => new ThemeItemViewModel(theme, this)));
+
+        ApplyBackgroundSettings();
     }
 
     private void LoadBackgroundImage()
     {
+        // Changing strength, placement or theme does not require decoding the image again.
+        if (string.Equals(_loadedBackgroundPath, BackgroundImagePath, StringComparison.Ordinal)) return;
+        _loadedBackgroundPath = BackgroundImagePath;
+        Bitmap? image = null;
         try
         {
-            if (!string.IsNullOrEmpty(BackgroundImagePath) && File.Exists(BackgroundImagePath))
+            if (!string.IsNullOrEmpty(BackgroundImagePath))
             {
-                var oldImage = BackgroundImage;
-                BackgroundImage = new Bitmap(BackgroundImagePath);
-                oldImage?.Dispose();
-                HasBackgroundImage = true;
-            }
-            else
-            {
-                BackgroundImage = null;
-                HasBackgroundImage = false;
+                var path = BackgroundDefaults.ResolveImagePath(BackgroundImagePath, AppPaths.DataRoot);
+                if (File.Exists(path)) image = new Bitmap(path);
             }
         }
         catch
         {
-            BackgroundImage = null;
-            HasBackgroundImage = false;
+            // An unreadable image falls back to the normal window background.
         }
+
+        var oldImage = BackgroundImage;
+        BackgroundImage = image;
+        HasBackgroundImage = image != null;
+        oldImage?.Dispose();
     }
 
     [RelayCommand]
@@ -180,14 +316,15 @@ public partial class GuiSettingsUserControlModel : ViewModelBase
 
         if (files.Count > 0)
         {
-            BackgroundImagePath = files[0].Path.LocalPath;
+            SaveBackgroundValue(ConfigurationKeys.BackgroundImagePath, files[0].Path.LocalPath);
         }
     }
 
     [RelayCommand]
     private void ClearBackgroundImage()
     {
-        BackgroundImagePath = string.Empty;
+        if (Instances.RootViewModel.IsRunning) return;
+        SaveBackgroundValue(ConfigurationKeys.BackgroundImagePath, string.Empty);
     }
 
     [RelayCommand]
@@ -198,7 +335,42 @@ public partial class GuiSettingsUserControlModel : ViewModelBase
             .TryShow();
     }
 
-    partial void OnCurrentColorThemeChanged(SukiColorTheme value) => HandlePropertyChanged(ConfigurationKeys.ColorTheme, value, t => _theme.ChangeColorTheme(t));
+    partial void OnCurrentColorThemeChanged(SukiColorTheme value)
+    {
+        ConfigurationManager.Current.SetValue(ConfigurationKeys.ColorTheme, value.DisplayName);
+        _theme.ChangeColorTheme(value);
+    }
+
+    /// <summary>
+    /// 从配置中读取主题色，通过 DisplayName 匹配已注册的主题对象。
+    /// 兼容旧格式（JObject）和新格式（字符串）。
+    /// </summary>
+    internal static SukiColorTheme FindColorThemeFromConfig()
+    {
+        var defaultTheme = _theme.ColorThemes.First(t => t.DisplayName.Equals("orange", StringComparison.OrdinalIgnoreCase));
+
+        // 新格式：直接存储 DisplayName 字符串
+        var themeName = ConfigurationManager.Current.TryGetEffectiveValue(ConfigurationKeys.ColorTheme, out var data)
+            && data is string name ? name : string.Empty;
+        if (!string.IsNullOrEmpty(themeName))
+        {
+            var found = _theme.ColorThemes.FirstOrDefault(t => t.DisplayName.Equals(themeName, StringComparison.OrdinalIgnoreCase));
+            if (found != null) return found;
+        }
+
+        // 旧格式：存储了整个 SukiColorTheme 对象（JObject），从中提取 DisplayName
+        if (data is JObject jObj)
+        {
+            var displayName = jObj["DisplayName"]?.ToString();
+            if (!string.IsNullOrEmpty(displayName))
+            {
+                var found = _theme.ColorThemes.FirstOrDefault(t => t.DisplayName.Equals(displayName, StringComparison.OrdinalIgnoreCase));
+                if (found != null) return found;
+            }
+        }
+
+        return defaultTheme;
+    }
 
     partial void OnBaseThemeChanged(ThemeVariant value) => HandlePropertyChanged(ConfigurationKeys.BaseTheme, value, t => _theme.ChangeBaseTheme(t));
 
@@ -208,18 +380,22 @@ public partial class GuiSettingsUserControlModel : ViewModelBase
 
     partial void OnBackgroundStyleChanged(SukiBackgroundStyle value) => HandlePropertyChanged(ConfigurationKeys.BackgroundStyle, value.ToString());
 
-    partial void OnCurrentLanguageChanged(string value) => HandlePropertyChanged(ConfigurationKeys.CurrentLanguage, value, LanguageHelper.ChangeLanguage);
+    partial void OnCurrentLanguageChanged(string value)
+    {
+        if (value != LanguageHelper.CurrentLanguage)
+            HandlePropertyChanged(ConfigurationKeys.CurrentLanguage, value, LanguageHelper.ChangeLanguage);
+    }
 
     public void AddOtherColor(SukiColorTheme color)
     {
         OtherColorThemes.Add(color);
-        ConfigurationManager.TrySetActiveConfigValue(ConfigurationKeys.OtherColorTheme, OtherColorThemes);
+        ConfigurationManager.Current.SetValue(ConfigurationKeys.OtherColorTheme, OtherColorThemes);
     }
 
     public void RemoveOtherColor(SukiColorTheme color)
     {
         OtherColorThemes.Remove(color);
-        ConfigurationManager.TrySetActiveConfigValue(ConfigurationKeys.OtherColorTheme, OtherColorThemes);
+        ConfigurationManager.Current.SetValue(ConfigurationKeys.OtherColorTheme, OtherColorThemes);
         ThemeItems = new AvaloniaList<ThemeItemViewModel>(
             _theme.ColorThemes.ToList().Select(t => new ThemeItemViewModel(t, this))
         );

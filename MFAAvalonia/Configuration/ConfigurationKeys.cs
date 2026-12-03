@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace MFAAvalonia.Configuration;
 
@@ -11,19 +12,30 @@ public static class ConfigurationKeys
     public const string ShowGui = "ShowGui";
     public const string LinkStart = "LinkStart";
     public const string DoNotShowAnnouncementAgain = "AnnouncementInfo.DoNotShowAgain";
+    public const string WelcomeAnnouncementSnapshot = "AnnouncementInfo.WelcomeSnapshot";
     public const string DoNotShowChangelogAgain = "Changelog.DoNotShowAgain";
     public const string ForceScheduledStart = "ForceScheduledStart";
     public const string CustomConfig = "CustomConfig";
     public const string NoAutoStart = "NoAutoStart";
+    public const string HelpImproveSoftware = "HelpImproveSoftware";
 
     #endregion
 
     #region 主页设置
 
     public const string EnableEdit = "EnableEdit";
-    public const string TaskItems = "TaskItems";
     public const string CopilotTask = "CopilotTask";
+    public const string DesktopProfileName = "MaaYuan.ActiveProfile";
+    public const string TaskItems = "TaskItems";
+    public const string DeletedTaskNames = "DeletedTaskNames";
+    public const string MissingTaskSessions = "MissingTaskSessions";
+    public const string KeepEmptyTaskQueue = "KeepEmptyTaskQueue";
     public const string ResourceOptionItems = "ResourceOptionItems";
+    public const string GlobalOptionItems = "GlobalOptionItems";
+    public const string ControllerOptionItems = "ControllerOptionItems";
+    public const string InstancePresetKey = "InstancePresetKey";
+    /// <summary>选项值存储格式：2 = 只保存与资源默认不同的值。仅作诊断与将来升级用，读取不依赖它。</summary>
+    public const string OptionStorageVersion = "OptionStorageVersion";
 
     #endregion
 
@@ -36,6 +48,19 @@ public static class ConfigurationKeys
     public const string SoftwarePath = "SoftwarePath";
     public const string WaitSoftwareTime = "WaitSoftwareTime";
     public const string EmulatorConfig = "EmulatorConfig";
+    public const string IncludeInGlobalStart = "IncludeInGlobalStart";
+
+    #endregion
+
+    #region 全局启动设置
+
+    public const string GlobalStartEnabled = "GlobalStartEnabled";
+    public const string GlobalExtraLaunchCount = "GlobalExtraLaunchCount";
+    public const string GlobalExtraLaunchNameKeyFormat = "GlobalExtraLaunch_{0}_Name";
+    public const string GlobalExtraLaunchPathKeyFormat = "GlobalExtraLaunch_{0}_Path";
+    public const string GlobalExtraLaunchArgsKeyFormat = "GlobalExtraLaunch_{0}_Args";
+    public const string GlobalExtraLaunchWaitKeyFormat = "GlobalExtraLaunch_{0}_Wait";
+    public const string GlobalExtraLaunchEnabledKeyFormat = "GlobalExtraLaunch_{0}_Enabled";
 
     #endregion
 
@@ -44,6 +69,7 @@ public static class ConfigurationKeys
     public const string UseDirectML = "UseDirectML";
     public const string GPUOption = "GPUOption";
     public const string GPUs = "GPUs";
+    public const string PreventSleep = "PreventSleep";
 
     #endregion
 
@@ -56,14 +82,26 @@ public static class ConfigurationKeys
     public const string Win32ControlScreenCapType = "Win32ControlScreenCapType";
     public const string Win32ControlMouseType = "Win32ControlMouseType";
     public const string Win32ControlKeyboardType = "Win32ControlKeyboardType";
+    public const string MacOSControlScreenCapType = "MacOSControlScreenCapType";
+    public const string MacOSControlInputType = "MacOSControlInputType";
+    public const string GamepadControlScreenCapType = "GamepadControlScreenCapType";
+    public const string GamepadType = "GamepadType";
     public const string AllowAdbRestart = "AllowAdbRestart";
     public const string AllowAdbHardRestart = "AllowAdbHardRestart";
     public const string RetryOnDisconnected = "RetryOnDisconnected";
     public const string RetryOnDisconnectedWin32 = "RetryOnDisconnectedWin32";
     public const string AutoDetectOnConnectionFailed = "AutoDetectOnConnectionFailed";
+    public const string AutoConnectAfterRefresh = "AutoConnectAfterRefresh";
+    public const string AgentTcpMode = "AgentTcpMode";
     public const string AdbDevice = "AdbDevice";
+    public const string DesktopWindowClassName = "DesktopWindowClassName";
+    public const string DesktopWindowName = "DesktopWindowName";
     public const string PlayCoverConfig = "PlayCoverConfig";
+    public const string WlRootsSocketPath = "WlRootsSocketPath";
     public const string CurrentController = "CurrentController";
+    public const string CurrentControllerName = "CurrentControllerName";
+    public const string AndroidRunMode = "AndroidRunMode";
+    public const string AndroidResolution = "AndroidResolution";
 
     #endregion
 
@@ -77,6 +115,7 @@ public static class ConfigurationKeys
     public const string Prescript = "Prescript";
     public const string Postscript = "Post-script";
     public const string ContinueRunningWhenError = "ContinueRunningWhenError";
+    public const string ResumeInterruptedQueue = "ResumeInterruptedQueue";
     public const string UseSeparateScreenshotTasker = "UseSeparateScreenshotTasker";
 
     #endregion
@@ -97,7 +136,13 @@ public static class ConfigurationKeys
     public const string BackgroundTransitions = "BackgroundTransitions";
     public const string ColorTheme = "ColorTheme";
     public const string BackgroundImagePath = "BackgroundImagePath";
+    public const string BackgroundImageExtendToTitleBar = "BackgroundImageExtendToTitleBar";
     public const string BackgroundImageOpacity = "BackgroundImageOpacity";
+    public const string BackgroundImagePlacement = "BackgroundImagePlacement";
+    public const string BackgroundImageBlurRadius = "BackgroundImageBlurRadius";
+    public const string BackgroundImageLightOpacity = "BackgroundImageLightOpacity";
+    public const string BackgroundImageLightMode = "BackgroundImageLightMode";
+    public const string BackgroundImageDarkMode = "BackgroundImageDarkMode";
     public const string FontScale = "FontScale";
     public const string FontFamily = "FontFamily";
 
@@ -140,6 +185,9 @@ public static class ConfigurationKeys
     public const string ExternalNotificationCustomWebhookUrl = "ExternalNotificationCustomWebhookUrl";
     public const string ExternalNotificationCustomWebhookContentType = "ExternalNotificationCustomWebhookContentType";
     public const string ExternalNotificationCustomWebhookPayloadTemplate = "ExternalNotificationCustomWebhookPayloadTemplate";
+    public const string ExternalNotificationEnableCustomMessage = "ExternalNotificationEnableCustomMessage";
+    public const string ExternalNotificationCustomSuccessText = "ExternalNotificationCustomSuccessText";
+    public const string ExternalNotificationCustomFailureText = "ExternalNotificationCustomFailureText";
 
     #endregion
 
@@ -177,6 +225,7 @@ public static class ConfigurationKeys
     public const string MainWindowPositionX = "UI.MainWindow.PositionX";
     public const string MainWindowPositionY = "UI.MainWindow.PositionY";
     public const string MainWindowMaximized = "UI.MainWindow.Maximized";
+    public const string HasCompletedFirstUseTutorial = "UI.HasCompletedFirstUseTutorial";
 
     #endregion
 
@@ -186,8 +235,23 @@ public static class ConfigurationKeys
     {
         TaskItems,
         CopilotTask,
+        GlobalOptionItems,
+        OptionStorageVersion,
+        TaskQueueColumn1Width,
+        TaskQueueColumn2Width,
+        TaskQueueColumn3Width,
+        TaskQueueLeftPanelCollapsed,
+        TaskQueueRightPanelCollapsed,
+        TaskQueueDashboardLayout,
+        DashboardCardGridLayout,
+        DashboardCardGridResourceLayoutHash,
         CurrentTasks,
+        DeletedTaskNames,
+        MissingTaskSessions,
+        KeepEmptyTaskQueue,
+        InstancePresetKey,
         ResourceOptionItems,
+        ControllerOptionItems,
         BeforeTask,
         AfterTask,
         SoftwarePath,
@@ -200,57 +264,63 @@ public static class ConfigurationKeys
         Win32ControlScreenCapType,
         Win32ControlMouseType,
         Win32ControlKeyboardType,
+        MacOSControlScreenCapType,
+        MacOSControlInputType,
+        GamepadControlScreenCapType,
+        GamepadType,
         AllowAdbRestart,
         AllowAdbHardRestart,
         RetryOnDisconnected,
         RetryOnDisconnectedWin32,
         AutoDetectOnConnectionFailed,
+        AutoConnectAfterRefresh,
         AdbDevice,
+        DesktopWindowClassName,
+        DesktopWindowName,
         PlayCoverConfig,
+        WlRootsSocketPath,
         CurrentController,
+        CurrentControllerName,
         Resource,
         EnableLiveView,
         LiveViewRefreshRate,
         Prescript,
         Postscript,
         ContinueRunningWhenError,
+        ResumeInterruptedQueue,
         UseSeparateScreenshotTasker,
-        TaskQueueColumn1Width,
-        TaskQueueColumn2Width,
-        TaskQueueColumn3Width,
-        TaskQueueLeftPanelCollapsed,
-        TaskQueueRightPanelCollapsed,
-        TaskQueueDashboardLayout,
-        DashboardCardGridLayout,
-        DashboardCardGridResourceLayoutHash,
+        AgentTcpMode
     };
 
-    private static readonly string[] InstanceScopedPrefixKeys =
-    [
-        TaskQueueDashboardLayout,
-        DashboardCardGridLayout,
-        DashboardCardGridResourceLayoutHash
-    ];
+    public static bool IsInstanceScoped(string key) => InstanceScopedKeys.Contains(key)
+        || key.StartsWith(TaskQueueDashboardLayout + ".", StringComparison.Ordinal)
+        || key.StartsWith(DashboardCardGridLayout + ".", StringComparison.Ordinal)
+        || key.StartsWith(DashboardCardGridResourceLayoutHash + ".", StringComparison.Ordinal);
 
-    public static bool IsInstanceScoped(string key)
-    {
-        if (InstanceScopedKeys.Contains(key))
-        {
-            return true;
-        }
-
-        foreach (var prefix in InstanceScopedPrefixKeys)
-        {
-            if (key.StartsWith(prefix + ".", StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    internal static bool IsInstanceIdentity(string key) => key is TaskItems or CurrentTasks or CopilotTask
+        or GlobalOptionItems or ResourceOptionItems or ControllerOptionItems or DeletedTaskNames
+        or MissingTaskSessions or KeepEmptyTaskQueue or InstancePresetKey or OptionStorageVersion
+        or AdbDevice or PlayCoverConfig or DesktopWindowClassName or DesktopWindowName or WlRootsSocketPath
+        or EmulatorConfig or SoftwarePath or CurrentController or CurrentControllerName or Resource;
 
     #endregion
+
+    // These were saved in each mfa_<name>.json, unlike appsettings/maa_option.
+    internal static bool IsDesktopProfilePreference(string key) => key is
+        CurrentLanguage or EnableEdit or ShouldMinimizeToTray or EnableToastNotification
+        or OtherColorTheme or BaseTheme or ColorTheme or BackgroundStyle or BackgroundAnimations or BackgroundTransitions
+        or FontScale or FontFamily or MainWindowWidth or MainWindowHeight or MainWindowPositionX or MainWindowPositionY or MainWindowMaximized
+        or AutoMinimize or AutoHide or UseDirectML or GPUOption or GPUs
+        or UIUpdateChannelIndex or DownloadSourceIndex or ResourceUpdateChannelIndex or ResourceUpdateChannelInitialized
+        or EnableAutoUpdateMFA or EnableAutoUpdateResource or EnableCheckVersion or DownloadCDK or GitHubToken
+        or ProxyAddress or ProxyType or "Debug"
+        || key.StartsWith("ExternalNotification", StringComparison.Ordinal)
+        || BackgroundDefaults.IsBackgroundKey(key) || BackgroundDefaults.IsMetadataKey(key);
+
+    internal static readonly IReadOnlyList<string> DesktopProfilePreferenceKeys = typeof(ConfigurationKeys).GetFields()
+        .Where(field => field.IsLiteral && field.FieldType == typeof(string))
+        .Select(field => (string)field.GetRawConstantValue()!).Where(IsDesktopProfilePreference)
+        .Concat(["Debug", BackgroundDefaults.MigrationKey, BackgroundDefaults.HistoryKey]).Distinct().ToArray();
 
     #region 多实例管理
 
@@ -263,11 +333,14 @@ public static class ConfigurationKeys
     /// <summary>最后激活的实例ID</summary>
     public const string LastActiveInstance = "Instances.LastActive";
 
-    /// <summary>实例名称模板：Instance.{id}.Name</summary>
-    public const string InstanceNameTemplate = "Instance.{0}.Name";
+    /// <summary>最后激活的实例名称（当实例ID失效时用于回退匹配）</summary>
+    public const string LastActiveInstanceName = "Instances.LastActiveName";
 
-    /// <summary>实例配置模板：Instance.{id}.Config</summary>
-    public const string InstanceConfigTemplate = "Instance.{0}.Config";
+    /// <summary>实例名称（存储在各实例独立 JSON 中）</summary>
+    public const string InstanceName = "InstanceName";
+
+    /// <summary>实例名称模板（旧格式，用于从全局配置迁移）：Instance.{id}.Name</summary>
+    public const string InstanceNameTemplate = "Instance.{0}.Name";
 
     #endregion
 }

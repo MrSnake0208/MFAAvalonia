@@ -9,6 +9,7 @@ using SharpHook.Native;
 using System;
 using System.Collections.Concurrent;
 using System.Linq;
+using System.Net.Sockets;
 using System.Threading.Tasks;
 using System.Windows.Input;
 
@@ -17,10 +18,12 @@ namespace MFAAvalonia.Helper;
 public static class GlobalHotkeyService
 {
     private static readonly ConcurrentDictionary<HotkeyIdentifier, ICommand> _commands = new();
+    private static readonly ConcurrentDictionary<HotkeyIdentifier, string> _owners = new();
     private static IGlobalHook? _hook;
     private static HotkeyPrimaryElection? _election;
     private static HotkeyIpcServer? _server;
     private static HotkeyIpcClient? _client;
+    private static Task? _hookTask;
 
     public static bool IsStopped { get; private set; }
     public static bool IsPrimary => _election?.IsPrimary == true;
@@ -32,6 +35,7 @@ public static class GlobalHotkeyService
             return;
         if (_election != null) return;if (Design.IsDesignMode)
             return;
+        IsStopped = false;
         // 使用全局互斥锁选举主进程
         // 与 Program.IsNewInstance 不同，这里对所有 MFAAvalonia 实例生效（不区分目录）
         _election = new HotkeyPrimaryElection();
@@ -43,28 +47,29 @@ public static class GlobalHotkeyService
 
     private static void InitializeAsPrimary()
     {
-        LoggerHelper.Info("GlobalHotkeyService: 作为主进程初始化");
+        LoggerHelper.Info("全局热键服务：作为主进程初始化。");
         try
         {
             _server = new HotkeyIpcServer();
-            _ = _server.StartAsync();
+            ObserveBackgroundTask(_server.StartAsync(), "启动热键 IPC 服务");
             _hook = new SimpleGlobalHook();
             _hook.KeyPressed += HandleKeyEvent;
-            _hook.RunAsync();
+            _hookTask = _hook.RunAsync();
+            ObserveBackgroundTask(_hookTask, "运行全局热键 Hook");
             var saved = HotkeyPrimaryElection.LoadState();
-            if (saved != null) LoggerHelper.Info($"GlobalHotkeyService: 恢复 {saved.Length} 个热键");
+            if (saved != null) LoggerHelper.Info($"全局热键服务：已恢复 {saved.Length} 个热键。");
             IsEnabled = true;
         }
         catch (Exception e)
         {
-            LoggerHelper.Error(e);
+            LoggerHelper.Error($"初始化全局热键主进程失败：原因={e.Message}", e);
             ToastHelper.Error(LangKeys.GlobalHotkeyServiceError.ToLocalization());
         }
     }
 
     private static void InitializeAsSecondary()
     {
-        LoggerHelper.Info("GlobalHotkeyService: 作为子进程初始化");
+        LoggerHelper.Info("全局热键服务：作为子进程初始化。");
         _client = new HotkeyIpcClient();
         _client.HotkeyTriggered += h => ExecuteHotkey(h);
         _client.Disconnected += OnPrimaryDisconnected;
@@ -74,33 +79,33 @@ public static class GlobalHotkeyService
 
     private static async Task ConnectToPrimaryAsync()
     {
-        LoggerHelper.Info("GlobalHotkeyService: 开始连接主进程...");
+        LoggerHelper.Info("全局热键服务：开始连接主进程。");
         for (int i = 0; i < 10 && _client != null; i++)
         {
             try
             {
-                LoggerHelper.Info($"GlobalHotkeyService: 连接尝试 {i + 1}/10...");
+                LoggerHelper.Info($"全局热键服务：连接尝试 {i + 1}/10。");
                 if (await _client.ConnectAsync())
                 {
-                    LoggerHelper.Info($"GlobalHotkeyService: 成功连接到主进程，注册 {_commands.Count} 个热键");
+                    LoggerHelper.Info($"全局热键服务：已连接到主进程，准备注册 {_commands.Count} 个热键。");
                     IsEnabled = true;
                     foreach (var h in _commands.Keys){
-                        LoggerHelper.Info($"GlobalHotkeyService: 向主进程注册热键 {h}");
+                        LoggerHelper.Info($"全局热键服务：向主进程注册热键 {h}。");
                         await _client.RegisterHotkeyAsync(h);
                     }
                     return;
                 }else
                 {
-                    LoggerHelper.Warning($"GlobalHotkeyService: 连接尝试 {i + 1} 返回 false");
+                    LoggerHelper.Warning($"全局热键服务：第 {i + 1} 次连接返回 false。");
                 }
             }
             catch (Exception ex)
             {
-                LoggerHelper.Warning($"GlobalHotkeyService: 连接尝试 {i + 1} 异常 - {ex.Message}");
+                LoggerHelper.Warning($"全局热键服务：第 {i + 1} 次连接异常，原因={ex.Message}");
             }
             await Task.Delay(500);
         }
-        LoggerHelper.Warning("GlobalHotkeyService: 无法连接主进程，尝试成为主进程");
+        LoggerHelper.Warning("全局热键服务：无法连接主进程，准备尝试成为主进程。");
         await TryBecomePrimaryAsync();
     }
 
@@ -148,7 +153,7 @@ public static class GlobalHotkeyService
                 {
                     if (cmd.CanExecute(null)) await Dispatcher.UIThread.InvokeAsync(() => cmd.Execute(null), DispatcherPriority.Background);
                 }
-                catch (Exception ex) { LoggerHelper.Error($"热键执行失败: {ex.Message}"); }
+                catch (Exception ex) { LoggerHelper.Error($"执行热键命令失败：原因={ex.Message}", ex); }
             }, noMessage: true);
     }
 
@@ -158,11 +163,11 @@ public static class GlobalHotkeyService
         bool localRegistered = _commands.ContainsKey(h);
         bool remoteRegistered = _server?.HasSubscription(h) == true;
         
-        LoggerHelper.Debug($"GlobalHotkeyService: 检测到按键 {h}, 本地注册={localRegistered}, 远程订阅={remoteRegistered}");
+        LoggerHelper.Debug($"全局热键服务：检测到按键={h}，本地已注册={localRegistered}，远程已订阅={remoteRegistered}");
         
         if (localRegistered || remoteRegistered)
         {
-            LoggerHelper.Info($"GlobalHotkeyService: 触发热键 {h}");
+            LoggerHelper.Info($"全局热键服务：已触发热键 {h}。");
             // 如果本地注册了，执行本地命令
             if (localRegistered)
                 ExecuteHotkey(h);
@@ -186,19 +191,47 @@ public static class GlobalHotkeyService
         return new HotkeyIdentifier(k, n);
     }
 
-    public static bool Register(KeyGesture? g, ICommand c)
+    public static bool Register(KeyGesture? g, ICommand c, string? ownerResourceKey, out string? occupiedByOwnerResourceKey)
     {
+        occupiedByOwnerResourceKey = null;
         if (g == null || c == null) return true;
         var (k, m) = Convert(g);
         var h = new HotkeyIdentifier(k, m);
-        LoggerHelper.Info($"Register Hotkey[{h}]");
+        LoggerHelper.Info($"全局热键服务：注册热键 {h}。");
         if (_commands.TryAdd(h, c))
         {
+            if (!string.IsNullOrWhiteSpace(ownerResourceKey))
+                _owners[h] = ownerResourceKey;
             if (_client?.IsConnected == true) _ = _client.RegisterHotkeyAsync(h);
             SaveState();
             return true;
         }
+        _owners.TryGetValue(h, out occupiedByOwnerResourceKey);
         return false;
+    }
+
+    private static async void ObserveBackgroundTask(Task task, string operation)
+    {
+        try
+        {
+            await task;
+        }
+        catch (OperationCanceledException) when (IsStopped)
+        {
+            LoggerHelper.Debug($"全局热键服务关闭时已取消：{operation}");
+        }
+        catch (SocketException ex) when (IsStopped || ex.SocketErrorCode is SocketError.OperationAborted or SocketError.Interrupted)
+        {
+            LoggerHelper.Debug($"全局热键服务关闭连接时已忽略：{operation}，原因={ex.Message}");
+        }
+        catch (HookException ex) when (IsStopped)
+        {
+            LoggerHelper.Debug($"全局热键服务关闭 Hook 时已忽略：{operation}，原因={ex.Message}");
+        }
+        catch (Exception ex)
+        {
+            LoggerHelper.Warning($"全局热键后台任务失败：操作={operation}，原因={ex.Message}");
+        }
     }
 
     public static void Unregister(KeyGesture? g)
@@ -208,6 +241,7 @@ public static class GlobalHotkeyService
         var h = new HotkeyIdentifier(k, m);
         if (_commands.TryRemove(h, out _))
         {
+            _owners.TryRemove(h, out _);
             if (_client?.IsConnected == true) _ = _client.UnregisterHotkeyAsync(h);
             SaveState();
         }
@@ -220,12 +254,23 @@ public static class GlobalHotkeyService
 
     public static void Shutdown()
     {
+        if (IsStopped) return;
+        IsStopped = true;
+
         if (_hook != null)
         {
             _hook.KeyPressed -= HandleKeyEvent;
-            _hook.Dispose();
+            try
+            {
+                _hook.Dispose();
+            }
+            catch (HookException ex)
+            {
+                LoggerHelper.Warning($"停止全局热键 Hook 失败，已继续退出：{ex.Message}");
+            }
             _hook = null;
         }
+        _hookTask = null;
         _client?.Dispose();
         _client = null;
         _server?.Dispose();
@@ -233,7 +278,7 @@ public static class GlobalHotkeyService
         _election?.Dispose();
         _election = null;
         _commands.Clear();
-        IsStopped = true;
+        _owners.Clear();
         IsEnabled = false;
         HotkeyPrimaryElection.ClearState();
     }

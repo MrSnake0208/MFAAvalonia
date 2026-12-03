@@ -5,6 +5,8 @@ using Avalonia.Markup.Xaml;
 using Avalonia.Markup.Xaml.Templates;
 using FluentAvalonia.UI.Controls;
 using MaaFramework.Binding;
+using MFAAvalonia.Extensions.MaaFW;
+using MFAAvalonia.Helper.ValueType;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using System;
@@ -15,6 +17,8 @@ namespace MFAAvalonia.Helper.Converters;
 
 public class DeviceDisplayConverter : MarkupExtension, IValueConverter
 {
+    private const string DropdownMode = "Dropdown";
+
     public override object ProvideValue(IServiceProvider serviceProvider) => this;
     public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
     {
@@ -28,6 +32,20 @@ public class DeviceDisplayConverter : MarkupExtension, IValueConverter
         if (value is DesktopWindowInfo info)
         {
             return info.Name;
+        }
+        if (value is MacOSWindowInfo macOSWindow)
+        {
+            return macOSWindow.Name;
+        }
+        if (value is WlRootsSocketInfo wlRootsSocket)
+        {
+            return wlRootsSocket.SocketPath;
+        }
+        if (value is EmptyDevicePlaceholder placeholder)
+        {
+            return string.Equals(parameter as string, DropdownMode, StringComparison.Ordinal)
+                ? placeholder.ListText
+                : placeholder.SelectionText;
         }
         return value?.ToString() ?? string.Empty;
     }
@@ -84,12 +102,12 @@ public class DeviceDisplayConverter : MarkupExtension, IValueConverter
         }
         catch (JsonReaderException ex)
         {
-            LoggerHelper.Error(ex);
+            LoggerHelper.Error($"解析设备配置 JSON 失败：原因={ex.Message}", ex);
             return -1;
         }
         catch (Exception ex)
         {
-            LoggerHelper.Error(ex);
+            LoggerHelper.Error($"读取模拟器索引失败：原因={ex.Message}", ex);
             return -1;
         }
     }

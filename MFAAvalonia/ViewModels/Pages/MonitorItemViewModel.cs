@@ -1,13 +1,20 @@
+using Avalonia.Controls;
+using Avalonia.Data;
+using Avalonia.Input;
 using Avalonia.Media.Imaging;
+using Avalonia.Platform.Storage;
+using Avalonia.VisualTree;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using MFAAvalonia.Extensions;
 using MFAAvalonia.Extensions.MaaFW;
 using MFAAvalonia.Helper;
 using MFAAvalonia.Helper.ValueType;
-using Avalonia.Threading;
+using SukiUI.Controls;
 using System;
+using System.ComponentModel;
+using System.IO;
 using System.Linq;
-using System.Threading;
 using System.Threading.Tasks;
 
 namespace MFAAvalonia.ViewModels.Pages;
@@ -15,127 +22,103 @@ namespace MFAAvalonia.ViewModels.Pages;
 public partial class MonitorItemViewModel : ViewModelBase
 {
     public MaaProcessor Processor { get; }
-    private int _imageUpdateInProgress;
+    public DateTime CreatedAt { get; } = DateTime.Now;
+    private TaskQueueViewModel? _subscribedViewModel;
+    private Window? _fullScreenWindow;
+    private bool _monitoring;
+    private readonly MonitorViewModel? _owner;
 
-    [ObservableProperty]
-    private Bitmap? _image;
+    [ObservableProperty] private Bitmap? _image;
 
-    [ObservableProperty]
-    private string _name = string.Empty;
+    [ObservableProperty] private string _name = string.Empty;
 
-    [ObservableProperty]
-    private bool _isConnected;
+    [ObservableProperty] private bool _isConnected;
 
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasCurrentTask))]
-    [NotifyPropertyChangedFor(nameof(HasTaskProgress))]
-    [NotifyPropertyChangedFor(nameof(TaskProgressPercent))]
-    [NotifyPropertyChangedFor(nameof(TaskProgressText))]
-    private bool _isRunning;
+    [ObservableProperty] private bool _isRunning;
 
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasCurrentTask))]
-    private string _currentTaskName = string.Empty;
+    [ObservableProperty] private bool _hasImage;
 
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasTaskProgress))]
-    [NotifyPropertyChangedFor(nameof(TaskProgressPercent))]
-    [NotifyPropertyChangedFor(nameof(TaskProgressText))]
-    private int _taskQueueRemaining;
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasTaskProgress))]
-    [NotifyPropertyChangedFor(nameof(TaskProgressPercent))]
-    [NotifyPropertyChangedFor(nameof(TaskProgressText))]
-    private int _taskQueueTotal;
-
-    [ObservableProperty]
-    private bool _hasImage;
-
+    public double CardWidth => _owner?.CardWidth ?? 270;
+    public double CardHeight => _owner?.CardHeight ?? 480;
+    public bool CanStart => IsConnected && !Processor.IsOccupied;
+    public string? CurrentTaskName => _subscribedViewModel?.CurrentTaskName;
     public bool HasCurrentTask => IsRunning && !string.IsNullOrWhiteSpace(CurrentTaskName);
-    public bool HasTaskProgress => IsRunning && TaskQueueTotal > 0;
-    public double TaskProgressPercent =>
-        HasTaskProgress ? Math.Clamp((TaskQueueTotal - TaskQueueRemaining) * 100.0 / TaskQueueTotal, 0, 100) : 0;
-    public string TaskProgressText =>
-        HasTaskProgress ? $"{TaskQueueTotal - TaskQueueRemaining}/{TaskQueueTotal}" : string.Empty;
+    public bool HasTaskProgress => IsRunning && (_subscribedViewModel?.RunTaskCount ?? 0) > 0;
+    public string TaskProgressText => $"{_subscribedViewModel?.FinishedRunTaskCount ?? 0}/{_subscribedViewModel?.RunTaskCount ?? 0}";
+    public double TaskProgressPercent => _subscribedViewModel is { RunTaskCount: > 0 } model
+        ? 100d * model.FinishedRunTaskCount / model.RunTaskCount : 0;
 
-    public MonitorItemViewModel(MaaProcessor processor)
+    internal void SetMonitoring(bool active)
+    {
+        _monitoring = active;
+        TrySubscribeViewModel();
+        if (active) UpdateInfo();
+        else SyncImage(null);
+    }
+
+    public MonitorItemViewModel(MaaProcessor processor, MonitorViewModel? owner = null)
     {
         Processor = processor;
+        _owner = owner;
+        if (_owner != null)
+            _owner.PropertyChanged += OnOwnerPropertyChanged;
         UpdateInfo();
+        TrySubscribeViewModel();
+    }
+
+    private void OnOwnerPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(MonitorViewModel.CardWidth)
+            or nameof(MonitorViewModel.CardHeight)
+            or nameof(MonitorViewModel.CardScale))
+        {
+            OnPropertyChanged(nameof(CardWidth));
+            OnPropertyChanged(nameof(CardHeight));
+        }
+    }
+
+    private void TrySubscribeViewModel()
+    {
+        var vm = _monitoring ? Processor.ViewModel : null;
+        if (vm == _subscribedViewModel) return;
+        if (_subscribedViewModel != null)
+            _subscribedViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        _subscribedViewModel = vm;
+        if (vm != null)
+        {
+            vm.PropertyChanged += OnViewModelPropertyChanged;
+            SyncImage(vm.LiveViewImage);
+        }
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(TaskQueueViewModel.LiveViewImage))
+            SyncImage(_subscribedViewModel?.LiveViewImage);
+        else if (e.PropertyName is nameof(TaskQueueViewModel.IsRunning) or nameof(TaskQueueViewModel.Idle)
+            or nameof(TaskQueueViewModel.IsConnected) or nameof(TaskQueueViewModel.CurrentTaskName)
+            or nameof(TaskQueueViewModel.RunTaskCount) or nameof(TaskQueueViewModel.FinishedRunTaskCount))
+            UpdateInfo();
+    }
+
+    private void SyncImage(Bitmap? source)
+    {
+        Image = source;
+        HasImage = source != null;
     }
 
     public void UpdateInfo()
     {
         Name = MaaProcessorManager.Instance.GetInstanceName(Processor.InstanceId);
         IsConnected = Processor.ViewModel?.IsConnected ?? false;
-        IsRunning = Processor.TaskQueue.Count > 0;
-        TaskQueueRemaining = Processor.TaskQueue.CountWhere(task => task.Type == MFATask.MFATaskType.MAAFW);
-        TaskQueueTotal = IsRunning ? Math.Max(Processor.MainTaskTotal, TaskQueueRemaining) : 0;
-        CurrentTaskName = Processor.ViewModel?.CurrentTaskName ?? string.Empty;
-    }
-
-    public void UpdateImage(CancellationToken token)
-    {
-        if (token.IsCancellationRequested)
-            return;
-
-        if (Interlocked.Exchange(ref _imageUpdateInProgress, 1) == 1)
-            return;
-
-        try
-        {
-        if (!IsConnected)
-        {
-             ClearImage();
-             return;
-        }
-
-        Bitmap? newImage = null;
-        try 
-        {
-             newImage = Processor.GetLiveView(false); 
-        }
-        catch {}
-
-        if (token.IsCancellationRequested)
-        {
-            newImage?.Dispose();
-            return;
-        }
-
-        if (newImage != null)
-        {
-            DispatcherHelper.PostOnMainThread(() => 
-            {
-                if (token.IsCancellationRequested)
-                {
-                    newImage.Dispose();
-                    return;
-                }
-
-                var old = Image;
-                Image = newImage;
-                old?.Dispose();
-                HasImage = true;
-            });
-        }
-        }
-        finally
-        {
-            Interlocked.Exchange(ref _imageUpdateInProgress, 0);
-        }
-    }
-
-    public void ClearImage()
-    {
-        DispatcherHelper.PostOnMainThread(() =>
-        {
-            var old = Image;
-            Image = null;
-            old?.Dispose();
-            HasImage = false;
-        });
+        IsRunning = Processor.IsTaskRunActive;
+        TrySubscribeViewModel();
+        OnPropertyChanged(nameof(CanStart));
+        OnPropertyChanged(nameof(CurrentTaskName));
+        OnPropertyChanged(nameof(HasCurrentTask));
+        OnPropertyChanged(nameof(HasTaskProgress));
+        OnPropertyChanged(nameof(TaskProgressText));
+        OnPropertyChanged(nameof(TaskProgressPercent));
     }
 
     [RelayCommand]
@@ -145,13 +128,17 @@ public partial class MonitorItemViewModel : ViewModelBase
         if (tab != null)
         {
             Instances.InstanceTabBarViewModel.ActiveTab = tab;
+            // 导航到主页
+            var sideMenu = Instances.TopLevel?.GetVisualDescendants().OfType<SukiSideMenu>().FirstOrDefault();
+            var homeItem = sideMenu?.Items.OfType<SukiSideMenuItem>().FirstOrDefault();
+            if (homeItem != null)
+                sideMenu!.SelectedItem = homeItem;
         }
     }
-
     [RelayCommand]
     private void StartTask()
     {
-        Processor.Start();
+        Processor.ViewModel?.StartTask();
     }
 
     [RelayCommand]
@@ -163,11 +150,180 @@ public partial class MonitorItemViewModel : ViewModelBase
     [RelayCommand]
     private async Task Connect()
     {
-        await Processor.ReconnectAsync();
+        try
+        {
+            if (Processor.ViewModel != null)
+                await Processor.ViewModel.ReconnectCommand.ExecuteAsync(null);
+            else
+                await Processor.ReconnectAsync();
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex) when (ex.Message == MaaProcessor.ConnectionFailedAfterAllRetriesMessage)
+        {
+            LoggerHelper.Warning($"监控页重连失败：原因={ex.Message}");
+        }
+        finally
+        {
+            UpdateInfo();
+        }
+    }
+
+    [RelayCommand]
+    private void Rename()
+    {
+        var tab = Instances.InstanceTabBarViewModel.Tabs.FirstOrDefault(t => t.Processor == Processor);
+        if (tab != null)
+            Instances.InstanceTabBarViewModel.RenameInstanceCommand.Execute(tab);
+    }
+
+    [RelayCommand]
+    private void Delete()
+    {
+        var tab = Instances.InstanceTabBarViewModel.Tabs.FirstOrDefault(t => t.Processor == Processor);
+        if (tab != null)
+            Instances.InstanceTabBarViewModel.CloseInstanceCommand.Execute(tab);
+    }
+
+    [RelayCommand]
+    private void FullScreen()
+    {
+        if (Image == null)
+        {
+            ToastHelper.Warn(LangKeys.Warning.ToLocalization(), LangKeys.ScreenshotEmpty.ToLocalization());
+            return;
+        }
+
+        if (_fullScreenWindow is { IsVisible: true })
+        {
+            _fullScreenWindow.Activate();
+            return;
+        }
+
+        var imageControl = new Image
+        {
+            Stretch = Avalonia.Media.Stretch.Uniform
+        };
+        imageControl.Bind(Avalonia.Controls.Image.SourceProperty, new Binding(nameof(Image)) { Source = this });
+
+        var window = new Window
+        {
+            Title = Name,
+            Content = imageControl,
+            Background = Avalonia.Media.Brushes.Black,
+            SystemDecorations = SystemDecorations.None,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            WindowState = WindowState.FullScreen
+        };
+
+        window.KeyDown += (_, e) =>
+        {
+            if (e.Key is Key.Escape or Key.F11)
+                window.Close();
+        };
+        window.Closed += (_, _) => _fullScreenWindow = null;
+
+        _fullScreenWindow = window;
+        if (Instances.TopLevel is Window owner)
+            window.Show(owner);
+        else
+            window.Show();
+    }
+
+    [RelayCommand]
+    private async Task SaveScreenshot()
+    {
+        if (Image == null)
+        {
+            ToastHelper.Warn(LangKeys.Warning.ToLocalization(), LangKeys.ScreenshotEmpty.ToLocalization());
+            return;
+        }
+
+        var storageProvider = Instances.StorageProvider;
+        if (storageProvider == null)
+        {
+            ToastHelper.Warn(LangKeys.Warning.ToLocalization(), LangKeys.PlatformNotSupportedOperation.ToLocalization());
+            return;
+        }
+
+        var options = new FilePickerSaveOptions
+        {
+            Title = LangKeys.SaveScreenshot.ToLocalization(),
+            FileTypeChoices =
+            [
+                new FilePickerFileType("PNG")
+                {
+                    Patterns = ["*.png"]
+                }
+            ]
+        };
+
+        var result = await storageProvider.SaveFilePickerAsync(options);
+        if (result?.TryGetLocalPath() is not { } path) return;
+
+        using var stream = File.Create(path);
+        Image.Save(stream);
+    }
+
+    [RelayCommand]
+    private async Task CopyScreenshot()
+    {
+        if (Image == null)
+        {
+            ToastHelper.Warn(LangKeys.Warning.ToLocalization(), LangKeys.ScreenshotEmpty.ToLocalization());
+            return;
+        }
+
+        var clipboard = Instances.Clipboard;
+        if (clipboard == null)
+        {
+            ToastHelper.Warn(LangKeys.Warning.ToLocalization(), LangKeys.PlatformNotSupportedOperation.ToLocalization());
+            return;
+        }
+
+        var dataTransfer = new DataTransfer();
+        dataTransfer.Add(DataTransferItem.Create(DataFormat.Bitmap, Image));
+
+        try
+        {
+            var tempPath = Path.Combine(Path.GetTempPath(), "MFAAvalonia_Clipboard", $"monitor_{Guid.NewGuid()}.png");
+            Directory.CreateDirectory(Path.GetDirectoryName(tempPath)!);
+            Image.Save(tempPath);
+            IStorageFile? storageFile = null;
+            var storageProvider = Instances.StorageProvider;
+            if (storageProvider != null)
+                storageFile = await storageProvider.TryGetFileFromPathAsync(tempPath);
+            if (storageFile != null)
+                dataTransfer.Add(DataTransferItem.CreateFile(storageFile));
+        }
+        catch
+        {
+            // ignore temp-file fallback errors
+        }
+
+        await clipboard.SetDataAsync(dataTransfer);
+        ToastHelper.Info(LangKeys.CopiedToClipboard.ToLocalization());
+    }
+
+    [RelayCommand]
+    private async Task Disconnect()
+    {
+        if (Processor.IsRecording || Processor.IsChangingProfile) return;
+        if (Processor.IsTaskRunActive && !await Processor.StopAndWaitAsync()) return;
+        if (Processor.IsOccupied) return;
+        Processor.SetTasker();
+        SyncImage(null);
+        UpdateInfo();
     }
 
     public void Dispose()
     {
-        ClearImage();
+        SetMonitoring(false);
+        if (_owner != null)
+            _owner.PropertyChanged -= OnOwnerPropertyChanged;
+
+        if (_fullScreenWindow is { IsVisible: true })
+            _fullScreenWindow.Close();
     }
 }

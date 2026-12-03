@@ -7,11 +7,14 @@ using MFAAvalonia.Extensions;
 using MFAAvalonia.Extensions.MaaFW;
 using MFAAvalonia.Helper;
 using MFAAvalonia.Helper.ValueType;
-using SukiUI;
-using SukiUI.Enums;
-using SukiUI.Models;
+using MFAAvalonia.ViewModels.Other;
+using SukiUI.Controls;
+using SukiUI.MessageBox;
 using System;
-using System.IO;
+using System.Threading.Tasks;
+using System.Collections.Specialized;
+using System.ComponentModel;
+using System.Collections.ObjectModel;
 using System.Linq;
 using System.Windows.Input;
 
@@ -20,6 +23,13 @@ namespace MFAAvalonia.ViewModels.Pages;
 public partial class SettingsViewModel : ViewModelBase
 {
     private bool _hotkeysInitialized;
+    private bool _syncingCurrentConfiguration;
+
+    [ObservableProperty] private bool _helpImproveSoftware =
+        bool.TryParse(GlobalConfiguration.GetValue(ConfigurationKeys.HelpImproveSoftware, bool.TrueString), out var helpImproveSoftware)
+        && helpImproveSoftware;
+
+    partial void OnHelpImproveSoftwareChanged(bool value) => TelemetryService.SetEnabled(value);
 
     protected override void Initialize()
     {
@@ -39,64 +49,172 @@ public partial class SettingsViewModel : ViewModelBase
         _hotkeysInitialized = true;
 
         SetHotKey(ref _hotKeyShowGui, _hotKeyShowGui, ConfigurationKeys.ShowGui,
-            Instances.RootViewModel.ToggleVisibleCommand);
+            Instances.RootViewModel.ToggleVisibleCommand, LangKeys.HotKeyShowGui);
 
         SetHotKey(ref _hotKeyLinkStart, _hotKeyLinkStart, ConfigurationKeys.LinkStart,
-            new RelayCommand(() => Instances.InstanceTabBarViewModel.ActiveTab?.TaskQueueViewModel?.ToggleCommand.Execute(null)));
+            new RelayCommand(() => Instances.InstanceTabBarViewModel.ActiveTab?.TaskQueueViewModel?.ToggleCommand.Execute(null)),
+            LangKeys.HotKeyLinkStart);
     }
 
-    #region 配置
+    #region 多开实例管理
 
-    public IAvaloniaReadOnlyList<MFAConfiguration> ConfigurationList { get; set; } = ConfigurationManager.Configs;
+    /// <summary>
+    /// 多开实例列表（用于设置界面的配置管理）
+    /// </summary>
+    public ObservableCollection<InstanceTabViewModel> ConfigurationList => Instances.InstanceTabBarViewModel.Tabs;
+    public ObservableCollection<InstanceTabViewModel> FilteredConfigurationList { get; } = new();
 
-    [ObservableProperty] private string? _currentConfiguration = ConfigurationManager.GetCurrentConfiguration();
+    [ObservableProperty] private InstanceTabViewModel? _currentConfiguration;
+    [ObservableProperty] private bool _isConfigurationPopupOpen;
+    [ObservableProperty] private string _configurationSearchText = string.Empty;
 
-    partial void OnCurrentConfigurationChanged(string value)
+    public SettingsViewModel()
     {
-        if (MaaProcessorManager.IsInstanceCreated && MaaProcessorManager.Instance.Current != null)
+        var tabVm = Instances.InstanceTabBarViewModel;
+        tabVm.PropertyChanged += OnInstanceTabBarViewModelPropertyChanged;
+        tabVm.Tabs.CollectionChanged += OnConfigurationListCollectionChanged;
+
+        ApplyInterfaceMetadata(MaaProcessor.Interface);
+        RefreshCurrentConfiguration();
+        RefreshFilteredConfigurationList();
+    }
+
+    public void ApplyInterfaceMetadata(MaaInterface? maaInterface)
+    {
+        if (maaInterface == null)
         {
-            ConfigurationManager.SwitchConfigurationForInstance(MaaProcessorManager.Instance.Current.InstanceId, value);
+            ShowResourceIssues = false;
+            ResourceGithub = string.Empty;
+            ResourceIssues = string.Empty;
+            ResourceDescription = string.Empty;
+            ResourceContact = string.Empty;
+            ResourceLicense = string.Empty;
+            HasResourceDescription = false;
+            HasResourceContact = false;
+            HasResourceLicense = false;
+            return;
         }
+
+        ShowResourceIssues = !string.IsNullOrWhiteSpace(maaInterface.Url) || !string.IsNullOrWhiteSpace(maaInterface.Github);
+        ResourceGithub = (!string.IsNullOrWhiteSpace(maaInterface.Github) ? maaInterface.Github : maaInterface.Url) ?? string.Empty;
+        ResourceIssues = string.IsNullOrWhiteSpace(ResourceGithub)
+            ? string.Empty
+            : $"{ResourceGithub}/issues";
+    }
+
+    partial void OnCurrentConfigurationChanged(InstanceTabViewModel? value)
+    {
+        ConfigurationToDelete = null;
+        if (value != null && !_syncingCurrentConfiguration)
+        {
+            Instances.InstanceTabBarViewModel.ActiveTab = value;
+        }
+
+        IsConfigurationPopupOpen = false;
     }
 
     public void RefreshCurrentConfiguration()
     {
-        CurrentConfiguration = ConfigurationManager.GetCurrentConfiguration();
+        _syncingCurrentConfiguration = true;
+        try
+        {
+            CurrentConfiguration = Instances.InstanceTabBarViewModel.ActiveTab
+                                   ?? ConfigurationList.FirstOrDefault();
+        }
+        finally
+        {
+            _syncingCurrentConfiguration = false;
+        }
+    }
+
+    partial void OnConfigurationSearchTextChanged(string value)
+    {
+        RefreshFilteredConfigurationList();
+    }
+
+    [RelayCommand]
+    private void ToggleConfigurationPopup()
+    {
+        IsConfigurationPopupOpen = !IsConfigurationPopupOpen;
+        if (IsConfigurationPopupOpen)
+        {
+            RefreshFilteredConfigurationList();
+        }
+    }
+
+    [RelayCommand]
+    private void SelectConfiguration(InstanceTabViewModel? configuration)
+    {
+        if (configuration == null) return;
+        CurrentConfiguration = configuration;
     }
 
     [ObservableProperty] private string _newConfigurationName = string.Empty;
 
+    public bool ShowDesktopProfiles => !OperatingSystem.IsAndroid();
+
+    [ObservableProperty] private string? _configurationToDelete;
+
     [RelayCommand]
     private void AddConfiguration()
     {
-        if (string.IsNullOrWhiteSpace(NewConfigurationName))
-        {
-            NewConfigurationName = DateTime.Now.ToString("yyyyMMdd_HHmmss");
-        }
+        if (!ShowDesktopProfiles || CurrentConfiguration?.TaskQueueViewModel is not { } vm) return;
 
-        var configDPath = Path.Combine(AppContext.BaseDirectory, "config");
-        var configPath = Path.Combine(configDPath, $"{ConfigurationManager.GetActualConfiguration()}.json");
-        var newConfigPath = Path.Combine(configDPath, $"mfa_{NewConfigurationName}.json");
-        bool configExists = Directory.GetFiles(configDPath, "*.json")
-            .Select(Path.GetFileNameWithoutExtension)
-            .Any(name => name.Equals(NewConfigurationName, StringComparison.OrdinalIgnoreCase));
+        var name = NewConfigurationName?.Trim();
+        if (string.IsNullOrEmpty(name)) name = DateTime.Now.ToString("yyyyMMdd_HHmmss");
+        if (!DesktopProfiles.SaveAs(vm, name)) return;
 
-        if (configExists)
-        {
-            ToastHelper.Error(LangKeys.ConfigNameAlreadyExists.ToLocalizationFormatted(false, NewConfigurationName));
-            return;
-        }
-        if (File.Exists(configPath))
-        {
-            var content = File.ReadAllText(configPath);
-            File.WriteAllText(newConfigPath, content);
+        NewConfigurationName = string.Empty;
+        ToastHelper.Success(LangKeys.ConfigAddedSuccessfully.ToLocalizationFormatted(false, name));
+    }
 
-            ConfigurationManager.Add(NewConfigurationName);
-            ToastHelper.Success(LangKeys.ConfigAddedSuccessfully.ToLocalizationFormatted(false, NewConfigurationName));
+    [RelayCommand]
+    private async Task DeleteConfigurationAsync()
+    {
+        if (!ShowDesktopProfiles || CurrentConfiguration?.TaskQueueViewModel is not { } vm
+            || ConfigurationToDelete is not { Length: > 0 } name) return;
+
+        var answer = await SukiMessageBox.ShowDialog(new SukiMessageBoxHost
+        {
+            Content = $"删除实例「{CurrentConfiguration.Name}」的配置「{name}」？",
+            ActionButtonsPreset = SukiMessageBoxButtons.YesNo,
+            IconPreset = SukiMessageBoxIcons.Warning
+        }, new SukiMessageBoxOptions
+        {
+            Title = "删除命名配置"
+        });
+        if (answer is SukiMessageBoxResult.Yes) DesktopProfiles.Delete(vm, name);
+    }
+
+    #endregion 多开实例管理
+
+    private void OnInstanceTabBarViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(InstanceTabBarViewModel.ActiveTab))
+        {
+            RefreshCurrentConfiguration();
         }
     }
 
-    #endregion 配置
+    private void OnConfigurationListCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        RefreshFilteredConfigurationList();
+        RefreshCurrentConfiguration();
+    }
+
+    private void RefreshFilteredConfigurationList()
+    {
+        FilteredConfigurationList.Clear();
+        var query = ConfigurationSearchText?.Trim() ?? string.Empty;
+        foreach (var item in ConfigurationList)
+        {
+            if (string.IsNullOrEmpty(query)
+                || item.Name.Contains(query, System.StringComparison.OrdinalIgnoreCase))
+            {
+                FilteredConfigurationList.Add(item);
+            }
+        }
+    }
 
     #region HotKey
     [ObservableProperty] private bool _enableHotKey = true;
@@ -105,7 +223,8 @@ public partial class SettingsViewModel : ViewModelBase
     public MFAHotKey HotKeyShowGui
     {
         get => _hotKeyShowGui;
-        set => SetHotKey(ref _hotKeyShowGui, value, ConfigurationKeys.ShowGui, Instances.RootViewModel.ToggleVisibleCommand);
+        set => SetHotKey(ref _hotKeyShowGui, value, ConfigurationKeys.ShowGui, Instances.RootViewModel.ToggleVisibleCommand,
+            LangKeys.HotKeyShowGui);
     }
 
     private MFAHotKey _hotKeyLinkStart = MFAHotKey.NOTSET;
@@ -113,16 +232,22 @@ public partial class SettingsViewModel : ViewModelBase
     public MFAHotKey HotKeyLinkStart
     {
         get => _hotKeyLinkStart;
-        set => SetHotKey(ref _hotKeyLinkStart, value, ConfigurationKeys.LinkStart, new RelayCommand(() => Instances.InstanceTabBarViewModel.ActiveTab?.TaskQueueViewModel?.ToggleCommand.Execute(null)));
+        set => SetHotKey(ref _hotKeyLinkStart, value, ConfigurationKeys.LinkStart,
+            new RelayCommand(() => Instances.InstanceTabBarViewModel.ActiveTab?.TaskQueueViewModel?.ToggleCommand.Execute(null)),
+            LangKeys.HotKeyLinkStart);
     }
 
-    public void SetHotKey(ref MFAHotKey value, MFAHotKey? newValue, string type, ICommand command)
+    public void SetHotKey(ref MFAHotKey value, MFAHotKey? newValue, string type, ICommand command, string ownerResourceKey)
     {
         if (newValue != null)
         {
-            if (!GlobalHotkeyService.Register(newValue.Gesture, command))
+            if (!GlobalHotkeyService.Register(newValue.Gesture, command, ownerResourceKey, out var occupiedBy))
             {
-                newValue = MFAHotKey.ERROR;
+                newValue = new MFAHotKey(true)
+                {
+                    ResourceKey = "HotKeyOccupiedBy",
+                    ResourceArgsKeys = [occupiedBy ?? "UnknownItem"]
+                };
             }
             GlobalConfiguration.SetValue(type, newValue.ToString());
             SetProperty(ref value, newValue);

@@ -59,12 +59,12 @@ public partial class ExternalNotificationSettingsUserControlModel : ViewModelBas
         try
         {
             var config = string.Join(",", EnabledExternalNotificationProviderList.Distinct());
-            ConfigurationManager.TrySetActiveConfigValue(ConfigurationKeys.ExternalNotificationEnabled, config);
+            ConfigurationManager.Current.SetValue(ConfigurationKeys.ExternalNotificationEnabled, config);
             EnabledExternalNotificationProviderCount = EnabledExternalNotificationProviderList.Count;
         }
         catch (Exception e)
         {
-            LoggerHelper.Error(e);
+            LoggerHelper.Error($"更新外部通知启用列表失败：原因={e.Message}", e);
         }
     }
 
@@ -75,10 +75,14 @@ public partial class ExternalNotificationSettingsUserControlModel : ViewModelBas
     private void ExternalNotificationSendTest()
         => ExternalNotificationHelper.ExternalNotificationAsync(LangKeys.ExternalNotificationTest.ToLocalization());
 
-    [ObservableProperty] private bool _enabledCustom;
+    [ObservableProperty] private bool _enabledCustom = ConfigurationManager.Current.GetValue(ConfigurationKeys.ExternalNotificationEnableCustomMessage, false);
+    partial void OnEnabledCustomChanged(bool value) => HandlePropertyChanged(ConfigurationKeys.ExternalNotificationEnableCustomMessage, value);
 
-    [ObservableProperty] private string _customSuccessText = LangKeys.TaskAllCompleted.ToLocalization();
-    [ObservableProperty] private string _customFailureText = LangKeys.TaskFailed.ToLocalization();
+    [ObservableProperty] private string _customSuccessText = ConfigurationManager.Current.GetValue(ConfigurationKeys.ExternalNotificationCustomSuccessText, string.Empty);
+    partial void OnCustomSuccessTextChanged(string value) => HandlePropertyChanged(ConfigurationKeys.ExternalNotificationCustomSuccessText, value);
+
+    [ObservableProperty] private string _customFailureText = ConfigurationManager.Current.GetValue(ConfigurationKeys.ExternalNotificationCustomFailureText, string.Empty);
+    partial void OnCustomFailureTextChanged(string value) => HandlePropertyChanged(ConfigurationKeys.ExternalNotificationCustomFailureText, value);
 
     #endregion
 
@@ -120,7 +124,7 @@ public partial class ExternalNotificationSettingsUserControlModel : ViewModelBas
         if (TryExtractDingTalkToken(value, out var token))
             DingTalkToken = token;
         else
-            ConfigurationManager.TrySetActiveConfigValue(ConfigurationKeys.ExternalNotificationDingTalkToken, SimpleEncryptionHelper.Encrypt(value));
+            ConfigurationManager.Current.SetValue(ConfigurationKeys.ExternalNotificationDingTalkToken, SimpleEncryptionHelper.Encrypt(value));
     }
 
     [ObservableProperty] private string _dingTalkSecret = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationDingTalkSecret, string.Empty);
@@ -264,26 +268,26 @@ public partial class ExternalNotificationSettingsUserControlModel : ViewModelBas
 
     partial void OnQmsgServerChanged(string value)
         =>
-            ConfigurationManager.TrySetActiveConfigValue(ConfigurationKeys.ExternalNotificationQmsgServer, SimpleEncryptionHelper.Encrypt(value));
+            ConfigurationManager.Current.SetValue(ConfigurationKeys.ExternalNotificationQmsgServer, SimpleEncryptionHelper.Encrypt(value));
 
 
     [ObservableProperty] private string _qmsgKey = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationQmsgKey, string.Empty);
 
     partial void OnQmsgKeyChanged(string value)
         =>
-            ConfigurationManager.TrySetActiveConfigValue(ConfigurationKeys.ExternalNotificationQmsgKey, SimpleEncryptionHelper.Encrypt(value));
+            ConfigurationManager.Current.SetValue(ConfigurationKeys.ExternalNotificationQmsgKey, SimpleEncryptionHelper.Encrypt(value));
 
 
     [ObservableProperty] private string _qmsgUser = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationQmsgUser, string.Empty);
     partial void OnQmsgUserChanged(string value)
         =>
-            ConfigurationManager.TrySetActiveConfigValue(ConfigurationKeys.ExternalNotificationQmsgUser, SimpleEncryptionHelper.Encrypt(value));
+            ConfigurationManager.Current.SetValue(ConfigurationKeys.ExternalNotificationQmsgUser, SimpleEncryptionHelper.Encrypt(value));
 
 
     [ObservableProperty] private string _qmsgBot = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationQmsgBot, string.Empty);
     partial void OnQmsgBotChanged(string value)
         =>
-            ConfigurationManager.TrySetActiveConfigValue(ConfigurationKeys.ExternalNotificationQmsgBot, SimpleEncryptionHelper.Encrypt(value));
+            ConfigurationManager.Current.SetValue(ConfigurationKeys.ExternalNotificationQmsgBot, SimpleEncryptionHelper.Encrypt(value));
 
     #endregion
 

@@ -19,9 +19,23 @@
     <Design.DataContext>
         <settings:VersionUpdateSettingsUserControlModel />
     </Design.DataContext>
-    <StackPanel Spacing="15"
-                IsEnabled="{calcBinding:Binding '!IsConfigReadOnly', Source={x:Static helper:Instances.RootViewModel}}">
-        <suki:GlassCard Padding="25,15,25,15">
+    <StackPanel Spacing="15">
+        <suki:GlassCard x:Name="DebugLocalPackageCard" Classes="ScenicPanel" Padding="25,15,25,15" IsVisible="{Binding ShowLocalPackageUpdate}">
+            <StackPanel Spacing="12">
+                <TextBlock
+                    FontSize="15"
+                    FontWeight="SemiBold"
+                    Foreground="#C96A00"
+                    Text="Debug 功能已启用：可使用本地更新包执行二合一更新" />
+                <Button
+                    HorizontalAlignment="Left"
+                    Command="{Binding UpdateResourceFromLocalPackageCommand}"
+                    Content="选择本地更新包并执行更新"
+                    MinHeight="40"
+                    Padding="16,8" />
+            </StackPanel>
+        </suki:GlassCard>
+        <suki:GlassCard Classes="ScenicPanel" Padding="25,15,25,15">
             <StackPanel Spacing="20">
                 <DockPanel>
                     <TextBlock
@@ -67,7 +81,7 @@
                 </DockPanel>
             </StackPanel>
         </suki:GlassCard>
-        <suki:GlassCard Padding="25,15,25,15">
+        <suki:GlassCard Classes="ScenicPanel" Padding="25,15,25,15">
             <StackPanel Spacing="10">
                 <DockPanel IsVisible="False">
                     <ComboBox
@@ -230,7 +244,7 @@
                 </Grid>
             </StackPanel>
         </suki:GlassCard>
-        <suki:GlassCard Padding="25,15,25,15">
+        <suki:GlassCard Classes="ScenicPanel" Padding="25,15,25,15">
             <StackPanel Spacing="15">
                 <DockPanel>
                     <ToggleSwitch
@@ -279,7 +293,7 @@
                 </DockPanel>
             </StackPanel>
         </suki:GlassCard>
-        <suki:GlassCard Padding="25,15,25,15">
+        <suki:GlassCard Classes="ScenicPanel" Padding="25,15,25,15">
             <StackPanel Spacing="15">
                 <DockPanel IsVisible="False">
                     <Button
@@ -388,6 +402,27 @@
                             FontSize="16"
                             FontWeight="SemiBold"
                             Text="{markup:I18n {x:Static helper:LangKeys.RedownloadResourceFullPackage}}"
+                            VerticalAlignment="Center" />
+                    </StackPanel>
+                </DockPanel>
+                <DockPanel IsVisible="{Binding ShowLocalPackageUpdate}">
+                    <Button
+                        BorderBrush="Transparent"
+                        BorderThickness="0"
+                        Command="{Binding UpdateResourceFromLocalPackageCommand}"
+                        Content="{fluent:FluentIcon Icon=FolderArrowUp, IconSize=Size16}"
+                        IsEnabled="{calcBinding:Binding '!IsUpdating and Idle',
+                                                        Source={x:Static helper:Instances.RootViewModel}}"
+                        DockPanel.Dock="Right"
+                        Height="40"
+                        HorizontalAlignment="Center"
+                        Margin="0,0,4,0"
+                        ToolTip.Tip="选择本地更新包并执行当前更新逻辑（资源与程序可一起更新）" />
+                    <StackPanel HorizontalAlignment="Left" VerticalAlignment="Center">
+                        <TextBlock
+                            FontSize="16"
+                            FontWeight="SemiBold"
+                            Text="本地更新包更新"
                             VerticalAlignment="Center" />
                     </StackPanel>
                 </DockPanel>

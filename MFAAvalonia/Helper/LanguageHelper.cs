@@ -16,12 +16,33 @@ namespace MFAAvalonia.Helper;
 public static class LanguageHelper
 {
     public static event EventHandler<LanguageEventArgs>? LanguageChanged;
+    private static readonly string[] SupportedLanguageKeys = ["zh-CN", "zh-Hant", "en-US", "ja-JP", "ko-KR"];
+    private static readonly Dictionary<object, string> LegacyLanguageMappings = new()
+    {
+        ["zh-CN"] = "zh-CN",
+        ["zh-Hant"] = "zh-Hant",
+        ["en-US"] = "en-US",
+        ["ja-JP"] = "ja-JP",
+        ["ko-KR"] = "ko-KR",
+        [0] = "zh-CN",
+        [1] = "zh-Hant",
+        [2] = "en-US",
+        [3] = "ja-JP",
+        [4] = "ko-KR",
+        [0L] = "zh-CN",
+        [1L] = "zh-Hant",
+        [2L] = "en-US",
+        [3L] = "ja-JP",
+        [4L] = "ko-KR",
+    };
 
     public static readonly List<SupportedLanguage> SupportedLanguages =
     [
         new("zh-CN", "简体中文"),
         new("zh-Hant", "繁體中文"),
         new("en-US", "English"),
+        new("ja-JP", "日本語"),
+        new("ko-KR", "한국어"),
     ];
 
     public static Dictionary<string, CultureInfo> Cultures { get; } = new();
@@ -58,13 +79,16 @@ public static class LanguageHelper
 
     // 存储语言的字典
     private static readonly Dictionary<string, Dictionary<string, string>> Langs = new();
-    private static string _currentLanguage = ConfigurationManager.Current.GetValue(ConfigurationKeys.CurrentLanguage, LanguageHelper.SupportedLanguages[0].Key, ["zh-CN", "zh-Hant", "en-US"]);
+    private static string _currentLanguage = LoadConfiguredLanguage();
     public static string CurrentLanguage => _currentLanguage;
     public static void Initialize()
     {
-        LoggerHelper.Info("Initializing LanguageManager...");
+        LoggerHelper.Info("开始初始化语言管理器。");
         var plugin = new MFAResxLangPlugin();
-        var defaultCulture = CultureInfo.CurrentUICulture;
+        var configuredLanguage = LoadConfiguredLanguage();
+        var defaultCulture = Cultures.TryGetValue(configuredLanguage, out var configuredCulture)
+            ? configuredCulture
+            : Cultures[configuredLanguage] = new CultureInfo(configuredLanguage);
         I18nManager.Instance.Register(
             plugin, // 格式插件
             defaultCulture: defaultCulture, // 默认语言
@@ -74,7 +98,32 @@ public static class LanguageHelper
         {
             plugin.Load(defaultCulture);
         }
+        PersistNormalizedCurrentLanguage();
+        ChangeLanguage(_currentLanguage);
         LoadLanguages();
+    }
+
+    internal static void ApplyConfiguredLanguage()
+    {
+        var language = GetLanguage(LoadConfiguredLanguage()).Key;
+        if (language != CurrentLanguage) ChangeLanguage(language);
+    }
+
+    private static string LoadConfiguredLanguage()
+    {
+        return ConfigurationManager.Current.GetValue(
+            ConfigurationKeys.CurrentLanguage,
+            SupportedLanguages[0].Key,
+            LegacyLanguageMappings);
+    }
+
+    private static void PersistNormalizedCurrentLanguage()
+    {
+        var configuredLanguage = LoadConfiguredLanguage();
+        _currentLanguage = SupportedLanguageKeys.Contains(configuredLanguage)
+            ? configuredLanguage
+            : SupportedLanguages[0].Key;
+        ConfigurationManager.Current.SetValue(ConfigurationKeys.CurrentLanguage, _currentLanguage);
     }
 
     private static void LoadLanguages()
@@ -113,7 +162,7 @@ public static class LanguageHelper
         if (languages == null || languages.Count == 0 || Langs.Count > 0)
             return;
 
-        var safeBasePath = basePath ?? AppContext.BaseDirectory;
+        var safeBasePath = basePath ?? AppPaths.DataRoot;
 
         foreach (var (langCode, relativePath) in languages)
         {
@@ -124,7 +173,7 @@ public static class LanguageHelper
 
                 if (string.IsNullOrEmpty(processedPath) || !File.Exists(processedPath))
                 {
-                    LoggerHelper.Warning($"语言文件不存在: {processedPath}");
+                    LoggerHelper.Warning($"语言文件不存在：文件={processedPath}");
                     continue;
                 }
 
@@ -133,8 +182,13 @@ public static class LanguageHelper
 
                 if (langResources != null)
                 {
-                    // 标准化语言代码
+                    // 标准化语言代码。未支持的语言不参与映射，避免覆盖现有语言资源。
                     var normalizedLangCode = NormalizeLangCode(langCode);
+                    if (normalizedLangCode == null)
+                    {
+                        LoggerHelper.Warning($"跳过未支持的语言文件：语言={langCode}，文件={processedPath}");
+                        continue;
+                    }
 
                     // 合并到现有语言资源（如果已存在则覆盖）
                     if (Langs.TryGetValue(normalizedLangCode, out var existingDict))
@@ -149,12 +203,12 @@ public static class LanguageHelper
                         Langs[normalizedLangCode] = langResources;
                     }
 
-                    LoggerHelper.Info($"已加载语言文件: {langCode} -> {processedPath}");
+                    LoggerHelper.Info($"已加载语言文件：语言={langCode}，文件={processedPath}");
                 }
             }
             catch (Exception ex)
             {
-                LoggerHelper.Error($"加载语言文件失败 [{langCode}]: {ex.Message}");
+                LoggerHelper.Error($"加载语言文件失败：语言={langCode}，原因={ex.Message}", ex);
             }
         }
         
@@ -163,7 +217,7 @@ public static class LanguageHelper
     /// <summary>
     /// 标准化语言代码（将各种格式统一为内部使用的格式）
     /// </summary>
-    private static string NormalizeLangCode(string langCode)
+    private static string? NormalizeLangCode(string langCode)
     {
         var normalized = langCode.ToLower().Replace("_", "-");
 
@@ -173,7 +227,16 @@ public static class LanguageHelper
         if (IsTraditionalChinese(normalized))
             return "zh-Hant";
 
-        return "en-US";
+        if (IsEnglish(normalized))
+            return "en-US";
+
+        if (IsJapanese(normalized))
+            return "ja-JP";
+
+        if (IsKorean(normalized))
+            return "ko-KR";
+
+        return null;
     }
 
     private static Dictionary<string, string> GetLocalizedStrings()
@@ -263,6 +326,58 @@ public static class LanguageHelper
             "zh-mo"
         ];
         foreach (string prefix in traditionalPrefixes)
+        {
+            if (langCode.Replace("_", "-").StartsWith(prefix))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool IsEnglish(string langCode)
+    {
+        string[] englishPrefixes =
+        [
+            "en",
+            "en-us",
+            "en-gb"
+        ];
+        foreach (string prefix in englishPrefixes)
+        {
+            if (langCode.Replace("_", "-").StartsWith(prefix))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool IsJapanese(string langCode)
+    {
+        string[] japanesePrefixes =
+        [
+            "ja",
+            "ja-jp"
+        ];
+        foreach (string prefix in japanesePrefixes)
+        {
+            if (langCode.Replace("_", "-").StartsWith(prefix))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool IsKorean(string langCode)
+    {
+        string[] koreanPrefixes =
+        [
+            "ko",
+            "ko-kr"
+        ];
+        foreach (string prefix in koreanPrefixes)
         {
             if (langCode.Replace("_", "-").StartsWith(prefix))
             {

@@ -41,7 +41,7 @@ public class ViewModelBase : ObservableObject
             return;
         }
 
-        ConfigurationManager.TrySetActiveConfigValue(configKey, value);
+        ConfigurationManager.Current.SetValue(configKey, value);
     }
     
     protected bool? SetNewProperty<T>([NotNullIfNotNull(nameof(newValue))] ref T field,

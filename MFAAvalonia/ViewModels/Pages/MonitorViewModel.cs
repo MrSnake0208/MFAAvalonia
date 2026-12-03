@@ -1,22 +1,45 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 using MFAAvalonia.Extensions.MaaFW;
 using MFAAvalonia.Helper;
 using System;
 using System.Collections.ObjectModel;
 using System.Linq;
-using System.Threading;
 using Avalonia.Threading;
 
 namespace MFAAvalonia.ViewModels.Pages;
 
 public partial class MonitorViewModel : ViewModelBase, IDisposable
 {
+    private const double BaseCardWidth = 270;
+    private const double BaseCardHeight = 480;
+    private const double MinCardScale = 0.6;
+    private const double MaxCardScale = 1.8;
+    private const double CardScaleStep = 0.1;
+
     public ObservableCollection<MonitorItemViewModel> Items { get; } = new();
     private readonly DispatcherTimer _timer;
-    private readonly object _updateLock = new();
-    private CancellationTokenSource _updateCts = new();
-    private int _isActive;
-    private int _updateAllInProgress;
+    private int _liveViewOverrideCount;
+
+    public bool IsLiveViewOverrideActive => _liveViewOverrideCount > 0;
+
+    [ObservableProperty]
+    private int _sortIndex;
+
+    [ObservableProperty]
+    private double _cardScale = 1.0;
+
+    public double CardWidth => BaseCardWidth * CardScale;
+    public double CardHeight => BaseCardHeight * CardScale;
+    public string CardScaleText => $"{(int)Math.Round(CardScale * 100)}%";
+
+    partial void OnSortIndexChanged(int value) => ApplySort();
+    partial void OnCardScaleChanged(double value)
+    {
+        OnPropertyChanged(nameof(CardWidth));
+        OnPropertyChanged(nameof(CardHeight));
+        OnPropertyChanged(nameof(CardScaleText));
+    }
 
     public MonitorViewModel()
     {
@@ -26,43 +49,14 @@ public partial class MonitorViewModel : ViewModelBase, IDisposable
         {
             Interval = TimeSpan.FromSeconds(1.5) 
         };
-        _timer.Tick += OnTimerTick;
+        _timer.Tick += (s, e) => UpdateAll();
         
         MaaProcessor.Processors.CollectionChanged += Processors_CollectionChanged;
-    }
-
-    public void Activate()
-    {
-        if (Interlocked.Exchange(ref _isActive, 1) == 1)
-            return;
-
-        ResetUpdateCts();
-        RefreshItems();
-        _timer.Start();
-    }
-
-    public void Deactivate()
-    {
-        if (Interlocked.Exchange(ref _isActive, 0) == 0)
-            return;
-
-        _timer.Stop();
-        ResetUpdateCts();
-
-        foreach (var item in Items)
-        {
-            item.ClearImage();
-        }
     }
 
     private void Processors_CollectionChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
     {
        RefreshItems();
-    }
-
-    private void OnTimerTick(object? sender, EventArgs e)
-    {
-        UpdateAll();
     }
 
     private void RefreshItems()
@@ -82,83 +76,118 @@ public partial class MonitorViewModel : ViewModelBase, IDisposable
             {
                 if (!Items.Any(i => i.Processor == p))
                 {
-                    Items.Add(new MonitorItemViewModel(p));
+                    var item = new MonitorItemViewModel(p, this);
+                    item.SetMonitoring(IsLiveViewOverrideActive);
+                    Items.Add(item);
                 }
+            }
+
+            if (SortIndex != 0)
+                ApplySort();
+        });
+    }
+
+    private void ApplySort()
+    {
+        DispatcherHelper.PostOnMainThread(() =>
+        {
+            var sorted = SortIndex switch
+            {
+                1 => Items.OrderByDescending(i => i.IsRunning)
+                    .ThenByDescending(i => i.IsConnected).ToList(),
+                2 => Items.OrderBy(i => i.Name, StringComparer.CurrentCulture).ToList(),
+                3 => Items.OrderBy(i => i.CreatedAt).ToList(),
+                _ => null
+            };
+
+            if (sorted == null) return;
+
+            for (int i = 0; i < sorted.Count; i++)
+            {
+                var oldIndex = Items.IndexOf(sorted[i]);
+                if (oldIndex != i)
+                    Items.Move(oldIndex, i);
             }
         });
     }
 
     private void UpdateAll()
     {
-        if (Interlocked.Exchange(ref _updateAllInProgress, 1) == 1)
+        foreach(var item in Items)
+            item.UpdateInfo();
+    }
+
+    public void EnterLiveViewOverride()
+    {
+        _liveViewOverrideCount++;
+        if (_liveViewOverrideCount != 1)
             return;
 
-        foreach(var item in Items)
+        ResumeAllLiveViews();
+        foreach (var item in Items) item.SetMonitoring(true);
+        _timer.Start();
+        OnPropertyChanged(nameof(IsLiveViewOverrideActive));
+    }
+
+    public void LeaveLiveViewOverride()
+    {
+        if (_liveViewOverrideCount <= 0)
+            return;
+
+        _liveViewOverrideCount--;
+        if (_liveViewOverrideCount != 0)
+            return;
+
+        _timer.Stop();
+        foreach (var item in Items) item.SetMonitoring(false);
+        RestoreActiveTabLiveViewOnly();
+        OnPropertyChanged(nameof(IsLiveViewOverrideActive));
+    }
+
+    private static void ResumeAllLiveViews()
+    {
+        foreach (var processor in MaaProcessor.Processors.ToList())
+            processor.ViewModel?.ResumeLiveView();
+    }
+
+    public static void RestoreActiveTabLiveViewOnly()
+    {
+        var activeViewModel = Instances.InstanceTabBarViewModel.ActiveTab?.TaskQueueViewModel;
+
+        foreach (var processor in MaaProcessor.Processors.ToList())
         {
-            item.UpdateInfo();
-        }
+            var viewModel = processor.ViewModel;
+            if (viewModel == null)
+                continue;
 
-        try
-        {
-            if (Interlocked.CompareExchange(ref _isActive, 0, 0) == 0)
-                return;
-
-            var token = GetUpdateToken();
-
-            foreach (var item in Items)
-            {
-                if (token.IsCancellationRequested)
-                    break;
-
-                var taskVm = item.Processor.ViewModel;
-                if (taskVm is { EnableLiveView: false })
-                {
-                    item.ClearImage();
-                    continue;
-                }
-
-                if (item.IsConnected)
-                {
-                    // Run image update in background (guarded in item)
-                    System.Threading.Tasks.Task.Run(() => item.UpdateImage(token), token);
-                }
-                else
-                {
-                    item.ClearImage();
-                }
-            }
-        }
-        finally
-        {
-            Interlocked.Exchange(ref _updateAllInProgress, 0);
+            if (ReferenceEquals(viewModel, activeViewModel))
+                viewModel.ResumeLiveView();
+            else
+                viewModel.PauseLiveView();
         }
     }
 
-    private CancellationToken GetUpdateToken()
+    [RelayCommand]
+    private void ZoomIn()
     {
-        lock (_updateLock)
-        {
-            return _updateCts.Token;
-        }
+        var next = Math.Round(CardScale + CardScaleStep, 2);
+        CardScale = Math.Clamp(next, MinCardScale, MaxCardScale);
     }
 
-    private void ResetUpdateCts()
+    [RelayCommand]
+    private void ZoomOut()
     {
-        lock (_updateLock)
-        {
-            _updateCts.Cancel();
-            _updateCts.Dispose();
-            _updateCts = new CancellationTokenSource();
-        }
+        var next = Math.Round(CardScale - CardScaleStep, 2);
+        CardScale = Math.Clamp(next, MinCardScale, MaxCardScale);
     }
 
     public void Dispose()
     {
-        MaaProcessor.Processors.CollectionChanged -= Processors_CollectionChanged;
-        _timer.Tick -= OnTimerTick;
+        LeaveLiveViewOverride();
         _timer.Stop();
+        MaaProcessor.Processors.CollectionChanged -= Processors_CollectionChanged;
         foreach(var item in Items) item.Dispose();
-        ResetUpdateCts();
+        Items.Clear();
         GC.SuppressFinalize(this);
     }
 }

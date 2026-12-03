@@ -7,46 +7,14 @@ namespace MFAAvalonia.Helper;
 
 public static class GridLengthStorage
 {
-    public static GridLength Load(string key, GridLength fallback)
+    public static GridLength Load(InstanceConfiguration config, string key, GridLength fallback)
     {
-        if (ConfigurationKeys.IsInstanceScoped(key))
-        {
-            var instanceConfig = ConfigurationManager.CurrentInstance;
-            if (instanceConfig.TryGetValue<GridLength>(key, out var instanceValue))
-            {
-                return instanceValue;
-            }
-
-            var instanceRaw = instanceConfig.GetValue(key, string.Empty);
-            if (TryParse(instanceRaw, out var instanceParsed))
-            {
-                return instanceParsed;
-            }
-
-            var globalConfig = ConfigurationManager.Current;
-            if (globalConfig.TryGetValue<GridLength>(key, out var globalValue))
-            {
-                return globalValue;
-            }
-
-            var globalRaw = globalConfig.GetValue(key, string.Empty);
-            return TryParse(globalRaw, out var globalParsed) ? globalParsed : fallback;
-        }
-
-        var config = ConfigurationManager.Current;
-        if (config.TryGetValue<GridLength>(key, out var configValue))
-        {
-            return configValue;
-        }
-
-        var configRaw = config.GetValue(key, string.Empty);
-        return TryParse(configRaw, out var configParsed) ? configParsed : fallback;
+        if (config.TryGetLocalValue<GridLength>(key, out var value)) return value;
+        return TryParse(config.GetValue(key, string.Empty), out var parsed) ? parsed : fallback;
     }
 
-    public static void Save(string key, GridLength value)
-    {
-        ConfigurationManager.TrySetActiveConfigValue(key, Serialize(value));
-    }
+    public static void Save(InstanceConfiguration config, string key, GridLength value) =>
+        config.SetValue(key, Serialize(value));
 
     private static string Serialize(GridLength value)
     {

@@ -5,41 +5,59 @@ using MFAAvalonia.Extensions.MaaFW;
 using MFAAvalonia.ViewModels.Pages;
 using Newtonsoft.Json;
 using System;
-using System.Collections.Generic;
 using System.Linq;
 
 namespace MFAAvalonia.Helper.ValueType;
+
+public enum TaskRunState
+{
+    None,
+    Queued,
+    Running,
+    Succeeded,
+    Failed,
+    Stopped,
+    Skipped
+}
 
 public partial class DragItemViewModel : ObservableObject
 {
     [JsonIgnore]
     public TaskQueueViewModel? OwnerViewModel { get; set; }
 
-    public DragItemViewModel(MaaInterface.MaaInterfaceTask? interfaceItem)
+    public DragItemViewModel(MaaInterface.MaaInterfaceTask? interfaceItem) : this(interfaceItem, observeLanguage: true)
+    {
+    }
+
+    internal DragItemViewModel(MaaInterface.MaaInterfaceTask? interfaceItem, bool observeLanguage)
     {
         InterfaceItem = interfaceItem;
-        if (interfaceItem != null)
+        if (observeLanguage)
         {
-            interfaceItem.InitializeIcon();
+            interfaceItem?.InitializeIcon();
+            LanguageHelper.LanguageChanged += OnLanguageChanged;
         }
         UpdateDisplayName();
         UpdateIconFromInterfaceItem();
         InitializeSupportStatus();
-        LanguageHelper.LanguageChanged += OnLanguageChanged;
+    }
+
+    internal void DetachLanguage()
+    {
+        LanguageHelper.LanguageChanged -= OnLanguageChanged;
+        InterfaceItem?.DetachIconLanguage();
     }
 
     /// <summary>
     /// 构造函数，用于创建全局资源设置项
     /// </summary>
     /// <param name="resource">资源配置</param>
-    /// <param name="options">所属实例的资源选项</param>
-    public DragItemViewModel(MaaInterface.MaaInterfaceResource resource, List<MaaInterface.MaaInterfaceSelectOption> options)
+    public DragItemViewModel(MaaInterface.MaaInterfaceResource resource)
     {
         ResourceItem = resource;
-        ResourceOptions = options;
         IsResourceOptionItem = true;
-        // 使用 i18n 本地化名称 "资源预设配置"
-        Name = LangKeys.ResourcePresetConfig.ToLocalization();
+        // 使用资源的 Label 解析本地化名称，无 Label 时回退到"资源预设配置"
+        Name = GetResourceOptionDisplayName(resource);
 
         // 设置图标
         ResolvedIcon = resource.ResolvedIcon;
@@ -53,6 +71,49 @@ public partial class DragItemViewModel : ObservableObject
     }
 
     [ObservableProperty] private string _name = string.Empty;
+
+    /// <summary>验证不通过时标记为 true，用于 UI 红圈提示</summary>
+    [ObservableProperty] [JsonIgnore] private bool _hasValidationError;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsRunStatusVisible))]
+    [NotifyPropertyChangedFor(nameof(IsRunQueued))]
+    [NotifyPropertyChangedFor(nameof(IsRunRunning))]
+    [NotifyPropertyChangedFor(nameof(IsRunSucceeded))]
+    [NotifyPropertyChangedFor(nameof(IsRunFailed))]
+    [NotifyPropertyChangedFor(nameof(IsRunStopped))]
+    [NotifyPropertyChangedFor(nameof(IsRunSkipped))]
+    [NotifyPropertyChangedFor(nameof(IsRunElapsedVisible))]
+    [JsonIgnore]
+    private TaskRunState _runState;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(RunElapsedText))]
+    [JsonIgnore]
+    private TimeSpan _runElapsed;
+
+    [ObservableProperty] [JsonIgnore] private int _completedRunCount;
+    [ObservableProperty] [JsonIgnore] private int _totalRunCount;
+    [ObservableProperty] [JsonIgnore] private string? _runErrorMessage;
+
+    [JsonIgnore] public DateTimeOffset? RunStartedAt { get; set; }
+    [JsonIgnore] public DateTimeOffset? RunCompletedAt { get; set; }
+    [JsonIgnore] public long RunId { get; set; }
+
+    [JsonIgnore] public bool IsRunStatusVisible => RunState != TaskRunState.None;
+    [JsonIgnore] public bool IsRunQueued => RunState == TaskRunState.Queued;
+    [JsonIgnore] public bool IsRunRunning => RunState == TaskRunState.Running;
+    [JsonIgnore] public bool IsRunSucceeded => RunState == TaskRunState.Succeeded;
+    [JsonIgnore] public bool IsRunFailed => RunState == TaskRunState.Failed;
+    [JsonIgnore] public bool IsRunStopped => RunState == TaskRunState.Stopped;
+    [JsonIgnore] public bool IsRunSkipped => RunState == TaskRunState.Skipped;
+    [JsonIgnore] public bool IsRunElapsedVisible =>
+        RunState is TaskRunState.Running or TaskRunState.Succeeded or TaskRunState.Failed or TaskRunState.Stopped;
+
+    [JsonIgnore]
+    public string RunElapsedText => RunElapsed.TotalHours >= 1
+        ? $"{(int)RunElapsed.TotalHours}:{RunElapsed.Minutes:00}:{RunElapsed.Seconds:00}"
+        : $"{RunElapsed.Minutes:00}:{RunElapsed.Seconds:00}";
 
     /// <summary>解析后的图标路径（用于 UI 绑定）</summary>
     [ObservableProperty] private string? _resolvedIcon;
@@ -73,6 +134,7 @@ public partial class DragItemViewModel : ObservableObject
         get => _isCheckedWithNull;
         set
         {
+            var previousValue = _isCheckedWithNull;
             if (!_isInitialized)
             {
                 _isInitialized = true;
@@ -84,8 +146,12 @@ public partial class DragItemViewModel : ObservableObject
                 SetProperty(ref _isCheckedWithNull, value);
                 if (InterfaceItem != null)
                     InterfaceItem.Check = _isCheckedWithNull;
-                (OwnerViewModel?.Processor.InstanceConfiguration ?? ConfigurationManager.CurrentInstance).SetValue(ConfigurationKeys.TaskItems,
-                    (OwnerViewModel ?? Instances.InstanceTabBarViewModel.ActiveTab?.TaskQueueViewModel)?.TaskItemViewModels.ToList().Select(model => model.InterfaceItem));
+
+                if (OwnerViewModel != null && !OwnerViewModel.TrySaveTaskItems())
+                {
+                    SetProperty(ref _isCheckedWithNull, previousValue);
+                    if (InterfaceItem != null) InterfaceItem.Check = previousValue;
+                }
             }
         }
     }
@@ -137,6 +203,13 @@ public partial class DragItemViewModel : ObservableObject
 
     [ObservableProperty] private bool _isVisible = true;
 
+    [JsonIgnore]
+    public bool HasMobileOptions => IsResourceOptionItem
+        ? ResourceItem?.SelectOptions is { Count: > 0 }
+        : InterfaceItem?.Option is { Count: > 0 }
+          || InterfaceItem?.Advanced is { Count: > 0 }
+          || InterfaceItem?.Repeatable == true;
+
     /// <summary>
     /// 指示这是否是一个全局资源设置项。
     /// 全局资源设置项的 checkbox 默认选中且不可更改，不参与任务执行，
@@ -148,10 +221,7 @@ public partial class DragItemViewModel : ObservableObject
     /// 对应的资源配置（仅当 IsResourceOptionItem 为 true 时有效）
     /// </summary>
     [JsonIgnore]
-    public MaaInterface.MaaInterfaceResource? ResourceItem { get; }
-
-    [JsonIgnore]
-    public List<MaaInterface.MaaInterfaceSelectOption>? ResourceOptions { get; }
+    public MaaInterface.MaaInterfaceResource? ResourceItem { get; set; }
     
     /// <summary>
     /// 指示任务是否支持当前选中的资源包。
@@ -168,7 +238,23 @@ public partial class DragItemViewModel : ObservableObject
     /// <summary>
     /// 指示任务是否同时支持当前资源包与控制器。
     /// </summary>
-    [ObservableProperty] [JsonIgnore] private bool _isTaskSupported = true;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsTaskVisible))]
+    [JsonIgnore] private bool _isTaskSupported = true;
+
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsTaskVisible))]
+    [NotifyPropertyChangedFor(nameof(CanToggleCheck))]
+    [JsonIgnore] private bool _isDefinitionAvailable = true;
+
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasUnavailableReason))]
+    [NotifyPropertyChangedFor(nameof(UnavailableReason))]
+    [JsonIgnore] private string? _unavailableReasonKey;
+
+    [JsonIgnore] public string? UnavailableReason => UnavailableReasonKey?.ToLocalization();
+    [JsonIgnore] public bool IsTaskVisible => IsTaskSupported || !IsDefinitionAvailable;
+    [JsonIgnore] public bool CanToggleCheck => !IsResourceOptionItem && IsDefinitionAvailable;
+    [JsonIgnore] public bool HasUnavailableReason => !string.IsNullOrWhiteSpace(UnavailableReason);
+
+    partial void OnIsDefinitionAvailableChanged(bool value) => UpdateTaskSupport();
 
     /// <summary>
     /// 检查任务是否支持指定的资源包
@@ -177,17 +263,10 @@ public partial class DragItemViewModel : ObservableObject
     /// <returns>如果任务支持该资源包或未指定资源限制，则返回 true</returns>
     public bool SupportsResource(string? resourceName)
     {
-        // 如果任务没有指定 resource，则支持所有资源包
-        if (InterfaceItem?.Resource == null || InterfaceItem.Resource.Count == 0)
-            return true;
-
-        // 如果资源名称为空，则显示所有任务
-        if (string.IsNullOrWhiteSpace(resourceName))
-            return true;
-
-        // 检查任务是否支持当前资源包
-        return InterfaceItem.Resource.Any(r =>
-            r.Equals(resourceName, StringComparison.OrdinalIgnoreCase));
+        return MaaInterfaceActivationHelper.IsTaskSupportedByResource(
+            MaaProcessor.Interface,
+            InterfaceItem,
+            resourceName);
     }
 
     /// <summary>
@@ -197,17 +276,10 @@ public partial class DragItemViewModel : ObservableObject
     /// <returns>如果任务支持该控制器或未指定控制器限制，则返回 true</returns>
     public bool SupportsController(string? controllerName)
     {
-        // 如果任务没有指定 controller，则支持所有控制器
-        if (InterfaceItem?.Controller == null || InterfaceItem.Controller.Count == 0)
-            return true;
-
-        // 如果控制器名称为空，则显示所有任务
-        if (string.IsNullOrWhiteSpace(controllerName))
-            return true;
-
-        // 检查任务是否支持当前控制器
-        return InterfaceItem.Controller.Any(c =>
-            c.Equals(controllerName, StringComparison.OrdinalIgnoreCase));
+        return MaaInterfaceActivationHelper.IsTaskSupportedByController(
+            MaaProcessor.Interface,
+            InterfaceItem,
+            controllerName);
     }
 
     /// <summary>
@@ -232,7 +304,7 @@ public partial class DragItemViewModel : ObservableObject
 
     private void UpdateTaskSupport()
     {
-        IsTaskSupported = IsResourceSupported && IsControllerSupported;
+        IsTaskSupported = IsDefinitionAvailable && IsResourceSupported && IsControllerSupported;
     }
 
     private void InitializeSupportStatus()
@@ -256,13 +328,7 @@ public partial class DragItemViewModel : ObservableObject
 
     private string? GetCurrentControllerName()
     {
-        var currentControllerType = (OwnerViewModel ?? Instances.InstanceTabBarViewModel.ActiveTab?.TaskQueueViewModel)?.CurrentController ?? MaaControllerTypes.None;
-        var controllerTypeKey = currentControllerType.ToJsonKey();
-
-        var controller = MaaProcessor.Interface?.Controller?.Find(c =>
-            c.Type != null && c.Type.Equals(controllerTypeKey, StringComparison.OrdinalIgnoreCase));
-
-        return controller?.Name;
+        return (OwnerViewModel ?? Instances.InstanceTabBarViewModel.ActiveTab?.TaskQueueViewModel)?.GetCurrentControllerName();
     }
     
     private void UpdateContent()
@@ -277,11 +343,25 @@ public partial class DragItemViewModel : ObservableObject
         UpdateIconFromInterfaceItem();
     }
 
+    private static string GetResourceOptionDisplayName(MaaInterface.MaaInterfaceResource resource)
+    {
+        // 合成的特殊资源项直接使用 MFA 自身的 i18n，不走 interface 协议的 $-前缀解析
+        if (resource.Name == "__GlobalOption__")
+            return LangKeys.GlobalOption.ToLocalization();
+        if (resource.Name?.StartsWith("__ControllerOption__") == true)
+            return LangKeys.ControllerPresetConfig.ToLocalization();
+
+        // 普通资源项走 interface 协议的 i18n
+        return string.IsNullOrWhiteSpace(resource.Label)
+            ? LangKeys.ResourcePresetConfig.ToLocalization()
+            : LanguageHelper.GetLocalizedDisplayName(resource.Label, resource.Name ?? LangKeys.ResourcePresetConfig);
+    }
+
     private void UpdateDisplayName()
     {
         if (IsResourceOptionItem && ResourceItem != null)
         {
-            Name = LangKeys.ResourcePresetConfig.ToLocalization();
+            Name = GetResourceOptionDisplayName(ResourceItem);
             return;
         }
 
@@ -305,6 +385,18 @@ public partial class DragItemViewModel : ObservableObject
         UpdateDisplayName();
     }
 
+    public void CopyRuntimeStateFrom(DragItemViewModel source)
+    {
+        RunState = source.RunState;
+        RunElapsed = source.RunElapsed;
+        CompletedRunCount = source.CompletedRunCount;
+        TotalRunCount = source.TotalRunCount;
+        RunErrorMessage = source.RunErrorMessage;
+        RunStartedAt = source.RunStartedAt;
+        RunCompletedAt = source.RunCompletedAt;
+        RunId = source.RunId;
+    }
+
     private void UpdateIconFromInterfaceItem()
     {
         if (InterfaceItem != null)
@@ -322,6 +414,7 @@ public partial class DragItemViewModel : ObservableObject
     private void OnLanguageChanged(object sender, EventArgs e)
     {
         UpdateContent();
+        OnPropertyChanged(nameof(UnavailableReason));
     }
 
     /// <summary>
@@ -332,16 +425,16 @@ public partial class DragItemViewModel : ObservableObject
     {
         DragItemViewModel clone;
 
-        if (IsResourceOptionItem && ResourceItem != null && ResourceOptions != null)
+        if (IsResourceOptionItem && ResourceItem != null)
         {
-            // 资源设置项仍引用所属实例的选项。
-            clone = new DragItemViewModel(ResourceItem, ResourceOptions) { OwnerViewModel = this.OwnerViewModel };
+            // 克隆资源设置项
+            clone = new DragItemViewModel(ResourceItem);
         }
         else
         {
             // 克隆普通任务项
             MaaInterface.MaaInterfaceTask? clonedInterfaceItem = InterfaceItem?.Clone();
-            clone = new(clonedInterfaceItem) { OwnerViewModel = this.OwnerViewModel };
+            clone = new(clonedInterfaceItem);
         }
 
         // Copy all other properties to the new instance
@@ -352,9 +445,12 @@ public partial class DragItemViewModel : ObservableObject
         clone.IsResourceSupported = this.IsResourceSupported;
         clone.IsControllerSupported = this.IsControllerSupported;
         clone.IsTaskSupported = this.IsTaskSupported;
+        clone.IsDefinitionAvailable = this.IsDefinitionAvailable;
+        clone.UnavailableReasonKey = this.UnavailableReasonKey;
         clone.ResolvedIcon = this.ResolvedIcon;
         clone.HasIcon = this.HasIcon;
         clone.IsResourceOptionItem = this.IsResourceOptionItem;
+        clone.OwnerViewModel = this.OwnerViewModel;
 
         return clone;
     }

@@ -12,13 +12,11 @@
     xmlns:settings="clr-namespace:MFAAvalonia.ViewModels.UsersControls.Settings"
     xmlns:suki="https://github.com/kikipoulet/SukiUI"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:extensions="clr-namespace:MFAAvalonia.Extensions"
-    xmlns:calcBinding="clr-namespace:CalcBinding;assembly=CalcBindingAva">
+    xmlns:extensions="clr-namespace:SukiUI.Extensions;assembly=SukiUI">
     <Design.DataContext>
         <settings:PerformanceUserControlModel />
     </Design.DataContext>
-    <suki:GlassCard Margin="0,15,0,0" Padding="25,10,25,10"
-                    IsEnabled="{calcBinding:Binding '!IsConfigReadOnly', Source={x:Static helper:Instances.RootViewModel}}">
+    <suki:GlassCard Classes="ScenicPanel" Margin="0,15,0,0" Padding="25,10,25,10">
         <StackPanel Orientation="Vertical" Spacing="10">
             <DockPanel>
 
@@ -43,6 +41,19 @@
             <CheckBox Margin="0 0 0 8" IsChecked="{Binding UseDirectML}" IsVisible="{Binding  IsDirectMLSupported}" HorizontalAlignment="Center"
                       Content="{markup:I18n {x:Static helper:LangKeys.UseDirectMLSupportedDevice}}" VerticalAlignment="Center"> 
             </CheckBox>
+            <DockPanel IsVisible="{Binding IsWindows}">
+                <ToggleSwitch
+                    Classes="Switch"
+                    DockPanel.Dock="Right"
+                    IsChecked="{Binding PreventSleep}"
+                    VerticalAlignment="Center" />
+                <StackPanel HorizontalAlignment="Left" VerticalAlignment="Center">
+                    <TextBlock
+                        FontSize="16"
+                        FontWeight="DemiBold"
+                        Text="{markup:I18n {x:Static helper:LangKeys.PreventSleep}}" />
+                </StackPanel>
+            </DockPanel>
         </StackPanel>
     </suki:GlassCard>
 </UserControl>

@@ -55,7 +55,7 @@ public partial class CopilotViewModel : ObservableObject
 
     private DragItemViewModel? _copilotTask;
     private MaaInterface? _copilotTaskInterface;
-    private MFAConfiguration? _copilotTaskConfiguration;
+    private int _copilotProfileRevision;
 
     [ObservableProperty]
     private bool _showSettings;
@@ -190,7 +190,7 @@ public partial class CopilotViewModel : ObservableObject
     {
         if (_resourceLockProcessors.Add(processor))
         {
-            processor.TaskQueue.CountChanged += OnProcessorTaskQueueCountChanged;
+            processor.OccupancyChanged += RefreshResourceLockState;
         }
     }
 
@@ -198,13 +198,8 @@ public partial class CopilotViewModel : ObservableObject
     {
         if (_resourceLockProcessors.Remove(processor))
         {
-            processor.TaskQueue.CountChanged -= OnProcessorTaskQueueCountChanged;
+            processor.OccupancyChanged -= RefreshResourceLockState;
         }
-    }
-
-    private void OnProcessorTaskQueueCountChanged(object? sender, ObservableQueue<MFATask>.CountChangedEventArgs e)
-    {
-        RequestResourceLockRefresh();
     }
 
     private void HookActiveTaskViewModelForResourceLock()
@@ -242,24 +237,8 @@ public partial class CopilotViewModel : ObservableObject
         DispatcherHelper.PostOnMainThread(RefreshResourceLockState);
     }
 
-    private void RefreshResourceLockState()
-    {
-        var activeResource = ActiveTaskViewModel?.CurrentResource;
-        if (string.IsNullOrWhiteSpace(activeResource))
-        {
-            IsCopilotResourceLocked = false;
-            return;
-        }
-
-        var locked = MaaProcessor.Processors.Any(processor =>
-            processor.TaskQueue.Count > 0
-            && string.Equals(
-                processor.InstanceConfiguration.GetValue(ConfigurationKeys.Resource, string.Empty),
-                activeResource,
-                StringComparison.OrdinalIgnoreCase));
-
-        IsCopilotResourceLocked = locked;
-    }
+    private void RefreshResourceLockState() =>
+        IsCopilotResourceLocked = MaaProcessor.IsCopilotResourceBusy(CopilotActiveDir);
 
     partial void OnSelectedFileChanged(CopilotFileItem? value)
     {
@@ -512,18 +491,19 @@ public partial class CopilotViewModel : ObservableObject
             return null;
 
         var maaInterface = MaaProcessor.Interface;
-        var configuration = ConfigurationManager.GetConfigForInstance(vm.Processor.InstanceId);
+        var revision = vm.DesktopProfileRevision;
         if (_copilotTask != null
             && ReferenceEquals(_copilotTask.OwnerViewModel, vm)
             && ReferenceEquals(_copilotTaskInterface, maaInterface)
-            && ReferenceEquals(_copilotTaskConfiguration, configuration))
+            && _copilotProfileRevision == revision)
             return _copilotTask;
 
         var saved = vm.Processor.InstanceConfiguration.GetValue<MaaInterface.MaaInterfaceTask?>(
             ConfigurationKeys.CopilotTask, null);
         var task = CopilotTaskFactory.Create(maaInterface, saved);
         _copilotTaskInterface = maaInterface;
-        _copilotTaskConfiguration = configuration;
+        _copilotProfileRevision = revision;
+        _copilotTask?.DetachLanguage();
         _copilotTask = task == null ? null : new DragItemViewModel(task) { OwnerViewModel = vm };
         return _copilotTask;
     }
@@ -534,7 +514,7 @@ public partial class CopilotViewModel : ObservableObject
         // Ignore events from controls that belonged to a previous instance/configuration/render.
         if (vm == null || !ReferenceEquals(source, _copilotTask)
             || !ReferenceEquals(vm, ActiveTaskViewModel)
-            || !ReferenceEquals(_copilotTaskConfiguration, ConfigurationManager.GetConfigForInstance(vm.Processor.InstanceId)))
+            || _copilotProfileRevision != vm.DesktopProfileRevision)
             return;
 
         vm.Processor.InstanceConfiguration.SetValue(ConfigurationKeys.CopilotTask, source.InterfaceItem?.Clone());
@@ -565,9 +545,8 @@ public partial class CopilotViewModel : ObservableObject
 
             SaveCopilotTask(source);
             // Snapshot only Copilot state; DragItemViewModel.Clone also persists main-page check state.
-            var taskClone = new DragItemViewModel(source.InterfaceItem.Clone()) { OwnerViewModel = vm };
-            var taskList = new List<DragItemViewModel> { taskClone };
-            vm.Processor.Start(taskList);
+            var taskClone = new DragItemViewModel(source.InterfaceItem.Clone(), observeLanguage: false) { OwnerViewModel = vm };
+            vm.TryStartCopilot(taskClone);
         }
         catch (Exception ex)
         {
@@ -1384,20 +1363,14 @@ public partial class CopilotViewModel : ObservableObject
                 return;
             }
 
+            var processor = taskViewModel?.Processor;
+            if (processor == null || !await ApplyActiveJobChangeAsync(processor, activeDir, stagedActive, dest))
+                return;
+
             if (stagedCache != null)
                 File.Move(stagedCache, selectedFile.FullPath, overwrite: true);
 
-            ClearCopilotActiveDir();
-            File.Move(stagedActive, dest, overwrite: true);
-            if (!ReloadResourcesForCopilot())
-            {
-                ClearCopilotActiveDir();
-                ReloadResourcesForCopilot();
-                await UpdateActiveJobFromDiskAsync();
-                ToastHelper.Error("该作业与当前资源不兼容，已撤销加载");
-                return;
-            }
-
+            if (!string.Equals(CopilotActiveDir, activeDir, StringComparison.Ordinal)) return;
             ActiveJob = selectedFile.DisplayName;
             ToastHelper.Success("已加载到资源并刷新");
         }
@@ -1422,106 +1395,87 @@ public partial class CopilotViewModel : ObservableObject
 
     public async Task UnloadActiveJobAsync()
     {
-        try
+        var activeDir = CopilotActiveDir;
+        var processor = ActiveProcessor;
+        if (processor == null || !ActiveJobFiles(activeDir).Any())
         {
-            if (IsCopilotResourceLocked)
-            {
-                ToastHelper.Warn("同资源运行中，无法卸载作业");
-                return;
-            }
-            var hasActiveJob = Directory.Exists(CopilotActiveDir) &&
-                               Directory.EnumerateFiles(CopilotActiveDir, "*.*", SearchOption.TopDirectoryOnly)
-                                   .Any(file =>
-                                   {
-                                       var ext = Path.GetExtension(file);
-                                       var name = Path.GetFileName(file);
-                                       var isJobFile = ext.Equals(".json", StringComparison.OrdinalIgnoreCase) ||
-                                                       ext.Equals(".jsonc", StringComparison.OrdinalIgnoreCase);
-                                       return isJobFile &&
-                                              !name.Equals("copilot_config.json", StringComparison.OrdinalIgnoreCase);
-                                   });
+            ToastHelper.Warn("当前没有激活的作业");
+            return;
+        }
 
-            if (!hasActiveJob)
-            {
-                ToastHelper.Warn("当前没有激活的作业");
-                return;
-            }
-
-            ClearCopilotActiveDir();
-            var reloadOk = ReloadResourcesForCopilot();
+        if (await ApplyActiveJobChangeAsync(processor, activeDir, null, null))
+        {
             await UpdateActiveJobFromDiskAsync();
-
-            if (reloadOk)
-            {
-                ToastHelper.Success("已卸载当前作业");
-            }
-            else
-            {
-                ToastHelper.Warn("已清空作业，但资源刷新失败");
-            }
-        }
-        catch (Exception ex)
-        {
-            LoggerHelper.Error(ex);
-            ToastHelper.Error("卸载失败");
+            ToastHelper.Success("已卸载当前作业");
         }
     }
 
-    private static void ClearCopilotActiveDir()
-    {
-        try
-        {
-            if (!Directory.Exists(CopilotActiveDir)) return;
-            foreach (var file in Directory.EnumerateFiles(CopilotActiveDir, "*.*", SearchOption.TopDirectoryOnly))
-            {
-                var ext = Path.GetExtension(file);
-                var name = Path.GetFileName(file);
-                if (ext.Equals(".json", StringComparison.OrdinalIgnoreCase) || ext.Equals(".jsonc", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (!name.Equals("copilot_config.json", StringComparison.OrdinalIgnoreCase))
-                    {
-                        try { File.Delete(file); }
-                        catch (Exception e) { LoggerHelper.Warning($"删除旧作业失败: {file} => {e.Message}"); }
-                    }
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            LoggerHelper.Warning(ex);
-        }
-    }
+    private static IEnumerable<string> ActiveJobFiles(string activeDir) =>
+        Directory.Exists(activeDir) ? Directory.EnumerateFiles(activeDir, "*", SearchOption.TopDirectoryOnly)
+            .Where(file => !Path.GetFileName(file).Equals("copilot_config.json", StringComparison.OrdinalIgnoreCase)
+                && Path.GetExtension(file).ToLowerInvariant() is ".json" or ".jsonc") : Enumerable.Empty<string>();
 
-    private static bool ReloadResourcesForCopilot()
+    private async Task<bool> ApplyActiveJobChangeAsync(MaaProcessor owner, string activeDir, string? staged, string? destination)
     {
-        try
+        if (!MaaProcessor.TryBeginCopilotEdit(activeDir))
         {
-            var processor = ActiveProcessor;
-            var taskVm = ActiveTaskViewModel;
-            if (processor == null || taskVm == null)
-            {
-                return false;
-            }
-
-            processor.SetTasker();
-            // Preserve user's current task list (order/check/options) when reloading interface/resources.
-            // Otherwise InitializeData() will rebuild TaskQueue from persisted config and can drop in-memory edits.
-            var currentTasks = DispatcherHelper.RunOnMainThread(() =>
-                new Collection<DragItemViewModel>(taskVm.TaskItemViewModels.ToList()));
-            var ok = processor.InitializeData(currentTasks);
-            DispatcherHelper.RunOnMainThread(() =>
-            {
-                if (Instances.InstanceTabBarViewModel.ActiveTab?.View is MFAAvalonia.Views.Pages.TaskQueueView view)
-                {
-                    view.ResetOptionPanels();
-                }
-            });
-            return ok;
-        }
-        catch (Exception ex)
-        {
-            LoggerHelper.Error(ex);
+            ToastHelper.Warn("同资源运行中，无法切换作业");
             return false;
+        }
+
+        var backupDir = Path.Combine(AppPaths.TempDirectory, $"copilot-rollback-{Guid.NewGuid():N}");
+        var moved = new List<(string Backup, string Original)>();
+        var installed = false;
+        var commit = false;
+        try
+        {
+            RefreshResourceLockState();
+            // Existing connections may still cache a previous pipeline, even on an inactive tab.
+            var affected = MaaProcessor.Processors.Where(processor => !processor.IsClosed
+                && processor.UsesResourcePath(activeDir)).ToList();
+            var paths = owner.GetRunResourcePaths();
+            foreach (var processor in affected)
+                await processor.ResetProfileConnectionAsync();
+
+            Directory.CreateDirectory(backupDir);
+            foreach (var file in ActiveJobFiles(activeDir).ToList())
+            {
+                var backup = Path.Combine(backupDir, Path.GetFileName(file));
+                File.Move(file, backup);
+                moved.Add((backup, file));
+            }
+
+            if (staged != null && destination != null)
+            {
+                File.Move(staged, destination);
+                installed = true;
+            }
+
+            await Task.Run(() =>
+            {
+                using var validated = new MaaResource(paths);
+            });
+            commit = true;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            LoggerHelper.Error("作业资源刷新失败", ex);
+            if (installed && destination != null) File.Delete(destination);
+            foreach (var (backup, original) in moved)
+                File.Move(backup, original);
+            ToastHelper.Error("作业与当前资源不兼容，已保留此前的作业");
+            return false;
+        }
+        finally
+        {
+            MaaProcessor.EndCopilotEdit(activeDir);
+            RefreshResourceLockState();
+            if (Directory.Exists(backupDir) && (commit || !Directory.EnumerateFiles(backupDir).Any()))
+            {
+                try { Directory.Delete(backupDir, recursive: true); }
+                catch (IOException ex) { LoggerHelper.Warning($"作业临时目录未清理：{ex.Message}"); }
+            }
         }
     }
 

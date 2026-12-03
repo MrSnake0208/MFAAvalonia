@@ -1,147 +1,37 @@
-﻿<UserControl
-    d:DesignHeight="450"
-    d:DesignWidth="800"
-    mc:Ignorable="d"
+<UserControl
     x:Class="MFAAvalonia.Views.UserControls.Settings.ConfigurationMgrUserControl"
-    x:DataType="settings:SettingsViewModel"
+    x:DataType="pages:SettingsViewModel"
     xmlns="https://github.com/avaloniaui"
-    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-    xmlns:fluent="clr-namespace:FluentIcons.Avalonia.Fluent.Markup;assembly=FluentIcons.Avalonia.Fluent"
-    xmlns:helper="clr-namespace:MFAAvalonia.Helper"
-    xmlns:markup="https://codewf.com"
-    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-    xmlns:settings="clr-namespace:MFAAvalonia.ViewModels.Pages"
+    xmlns:pages="clr-namespace:MFAAvalonia.ViewModels.Pages"
     xmlns:suki="https://github.com/kikipoulet/SukiUI"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:extensions="clr-namespace:MFAAvalonia.Extensions">
-    <Design.PreviewWith>
-       
-    </Design.PreviewWith>
-    <StackPanel>
-        <suki:GlassCard Margin="0,25,0,0" Padding="25">
-            <StackPanel Spacing="25">
-                <DockPanel>
-                    <ComboBox extensions:ComboBoxExtensions.DisableNavigationOnLostFocus="True" Classes="LimitWidth"
-                              DockPanel.Dock="Right"
-                              HorizontalAlignment="Center"
-                              HorizontalContentAlignment="Stretch"
-                              IsEnabled="{Binding Idle, Source={x:Static helper:Instances.RootViewModel}}"
-                              IsHitTestVisible="{Binding Idle, Source={x:Static helper:Instances.RootViewModel}}"
-                              ItemsSource="{Binding ConfigurationList}"
-                              SelectedValue="{Binding CurrentConfiguration}"
-                              SelectedValueBinding="{Binding Name}"
-                              VerticalAlignment="Center"
-                              Width="215"
-                              x:Name="SwitchConfigComboBox">
-                        <ComboBox.Styles>
-                            <Style Selector="ComboBoxItem:selected /template/ PathIcon#CheckSelected">
-                                <Setter Property="IsVisible" Value="False" />
-                            </Style>
-                        </ComboBox.Styles>
-                        <ComboBox.ItemTemplate>
-                            <DataTemplate>
-                                <Grid ColumnDefinitions="*,40">
-                                    <Grid.ContextMenu>
-                                        <ContextMenu>
-                                            <MenuItem
-                                                Command="{Binding DeleteConfigurationCommand}"
-                                                CommandParameter="{Binding}"
-                                                Header="{markup:I18n {x:Static helper:LangKeys.Delete}}" />
-                                        </ContextMenu>
-                                    </Grid.ContextMenu>
-                                    <TextBlock
-                                        Background="Transparent"
-                                        Foreground="{DynamicResource SukiText}"
-                                        Grid.Column="0"
-                                        Text="{Binding Name}"
-                                        TextTrimming="CharacterEllipsis"
-                                        VerticalAlignment="Center" />
-                                    <Button
-                                        Classes="Basic Round"
-                                        Command="{Binding DeleteConfigurationCommand}"
-                                        CommandParameter="{Binding}"
-                                        FontWeight="Bold"
-                                        Grid.Column="1"
-                                        HorizontalAlignment="Right"
-                                        HorizontalContentAlignment="Center"
-                                        VerticalAlignment="Center">
-                                        <fluent:FluentIcon
-                                            Icon="Delete"
-                                            IconSize="Size16"
-                                            IconVariant="Regular"
-                                            />
-                                    </Button>
-                                </Grid>
-                            </DataTemplate>
-                        </ComboBox.ItemTemplate>
-                        <ComboBox.SelectionBoxItemTemplate>
-                            <DataTemplate>
-                                <TextBlock
-                                    Background="Transparent"
-                                    Foreground="{DynamicResource SukiText}"
-                                    Text="{Binding Name}"
-                                    TextTrimming="CharacterEllipsis"
-                                    VerticalAlignment="Center" />
-                            </DataTemplate>
-                        </ComboBox.SelectionBoxItemTemplate>
-                    </ComboBox>
-                    <StackPanel HorizontalAlignment="Left">
-                        <TextBlock
-                            FontSize="16"
-                            FontWeight="DemiBold"
-                            Text="{markup:I18n {x:Static helper:LangKeys.CurrentConfig}}" />
-                        <TextBlock
-                            Foreground="{DynamicResource SukiLowText}"
-                            Margin="0,12,70,0"
-                            Text="{markup:I18n {x:Static helper:LangKeys.ViewOrSwitchConfig}}"
-                            TextWrapping="Wrap" />
-                    </StackPanel>
-                </DockPanel>
-
-                <DockPanel>
-                    <TextBox
-                        DockPanel.Dock="Right" MaxHeight="40"
-                        Text="{Binding NewConfigurationName, UpdateSourceTrigger=PropertyChanged}"
-                        Watermark="{markup:I18n {x:Static helper:LangKeys.NewConfigName}}"
-                        Width="215">
-                        <TextBox.KeyBindings>
-                            <KeyBinding Command="{Binding AddConfigurationCommand}" Gesture="Enter" />
-                        </TextBox.KeyBindings>
-                    </TextBox>
-                    <StackPanel HorizontalAlignment="Left">
-                        <TextBlock
-                            FontSize="16"
-                            FontWeight="DemiBold"
-                            Text="{markup:I18n {x:Static helper:LangKeys.NewConfigName}}" />
-                        <TextBlock
-                            Foreground="{DynamicResource SukiLowText}"
-                            Margin="0,12,70,0"
-                            Text="{markup:I18n {x:Static helper:LangKeys.SetUniqueIdentifier}}"
-                            TextWrapping="Wrap" />
-                    </StackPanel>
-                </DockPanel>
-                <DockPanel>
-                    <Button
-                        Command="{Binding AddConfigurationCommand}"
-                        Content="{markup:I18n {x:Static helper:LangKeys.AddConfiguration}}"
-                        DockPanel.Dock="Right"
-                        Height="40"
-                        IsEnabled="{Binding Idle, Source={x:Static helper:Instances.RootViewModel}}"
-                        Margin="0,0,4,0"
-                        Width="205" />
-                    <StackPanel HorizontalAlignment="Left">
-                        <TextBlock
-                            FontSize="16"
-                            FontWeight="DemiBold"
-                            Text="{markup:I18n {x:Static helper:LangKeys.CreateNewConfig}}" />
-                        <TextBlock
-                            Foreground="{DynamicResource SukiLowText}"
-                            Margin="0,12,70,0"
-                            Text="{markup:I18n {x:Static helper:LangKeys.CreateFromCurrent}}"
-                            TextWrapping="Wrap" />
-                    </StackPanel>
-                </DockPanel>
-            </StackPanel>
-        </suki:GlassCard>
-    </StackPanel>
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <suki:GlassCard Classes="ScenicPanel" Padding="25">
+        <StackPanel Spacing="16">
+            <DockPanel>
+                <ComboBox DockPanel.Dock="Right" MinWidth="200"
+                          AutomationProperties.Name="命名配置"
+                          ItemsSource="{Binding CurrentConfiguration.TaskQueueViewModel.DesktopProfileNames}"
+                          SelectedItem="{Binding CurrentConfiguration.TaskQueueViewModel.SelectedDesktopProfile, Mode=TwoWay}" />
+                <TextBlock Text="{Binding CurrentConfiguration.Name, StringFormat='当前实例：{0}'}"
+                           VerticalAlignment="Center" />
+            </DockPanel>
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBox Watermark="新配置名称" Text="{Binding NewConfigurationName}">
+                    <TextBox.KeyBindings>
+                        <KeyBinding Command="{Binding AddConfigurationCommand}" Gesture="Enter" />
+                    </TextBox.KeyBindings>
+                </TextBox>
+                <Button Grid.Column="1" Content="另存当前配置" Command="{Binding AddConfigurationCommand}" />
+            </Grid>
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8"
+                  IsVisible="{Binding CurrentConfiguration.TaskQueueViewModel.HasRemovableDesktopProfiles}">
+                <ComboBox HorizontalAlignment="Stretch" PlaceholderText="选择要删除的配置"
+                          AutomationProperties.Name="选择要删除的配置"
+                          ItemsSource="{Binding CurrentConfiguration.TaskQueueViewModel.RemovableDesktopProfiles}"
+                          SelectedItem="{Binding ConfigurationToDelete, Mode=TwoWay}" />
+                <Button Grid.Column="1" Content="删除…" IsEnabled="{Binding ConfigurationToDelete, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                        Command="{Binding DeleteConfigurationCommand}" />
+            </Grid>
+        </StackPanel>
+    </suki:GlassCard>
 </UserControl>

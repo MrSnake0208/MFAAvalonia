@@ -54,27 +54,16 @@ public static class CopilotTaskFactory
 
         foreach (var option in options)
         {
-            TaskLoader.SetDefaultOptionValue(maaInterface, option);
             var previous = savedOptions?.FirstOrDefault(item => item.Name == option.Name);
-            if (previous == null)
-                continue;
-
-            if (maaInterface?.Option?.TryGetValue(option.Name ?? string.Empty, out var definition) == true)
+            if (previous != null)
             {
-                if (previous.Index is int index && definition.Cases is { Count: > 0 }
-                    && index >= 0 && index < definition.Cases.Count)
-                    option.Index = index;
-
-                if (definition.IsInput && previous.Data != null)
-                {
-                    option.Data ??= new Dictionary<string, string?>();
-                    foreach (var (key, value) in previous.Data)
-                        option.Data[key] = value;
-                }
+                option.CopySelectionFrom(previous);
+                option.CopyInputDataFrom(previous);
+                option.SelectedCases = previous.SelectedCases;
+                option.SubOptions = previous.SubOptions;
             }
-
-            option.SubOptions = previous.SubOptions;
             option.PipelineOverride = "{}";
+            TaskLoader.PrepareOption(maaInterface, option);
         }
     }
 }

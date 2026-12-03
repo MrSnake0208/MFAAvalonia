@@ -10,7 +10,7 @@
              xmlns:calcBinding="clr-namespace:CalcBinding;assembly=CalcBindingAva"
              xmlns:converters="clr-namespace:MFAAvalonia.Helper.Converters"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-             xmlns:ex="clr-namespace:MFAAvalonia.Extensions"
+             xmlns:ex="clr-namespace:SukiUI.Extensions;assembly=SukiUI"
              xmlns:valueType="clr-namespace:MFAAvalonia.Helper.ValueType"
              xmlns:maa="clr-namespace:MFAAvalonia.Extensions.MaaFW"
              xmlns:markup="https://codewf.com"
@@ -18,35 +18,95 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:mdxaml="https://github.com/whistyun/Markdown.Avalonia"
              xmlns:pages="clr-namespace:MFAAvalonia.ViewModels.Pages"
-             xmlns:settings="clr-namespace:MFAAvalonia.ViewModels.UsersControls.Settings"
+             xmlns:startSettings="clr-namespace:MFAAvalonia.ViewModels.UsersControls.Settings"
              xmlns:suki="https://github.com/kikipoulet/SukiUI"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:behaviors="using:Avalonia.Xaml.Interactions.Core"
              xmlns:interaction="using:Avalonia.Xaml.Interactivity"
              xmlns:avalonia="https://github.com/whistyun/Markdown.Avalonia.Tight"
              xmlns:helper="clr-namespace:MFAAvalonia.Helper"
-             xmlns:avalonia1="clr-namespace:FluentIcons.Avalonia;assembly=FluentIcons.Avalonia"
-             xmlns:fluent="clr-namespace:FluentIcons.Avalonia.Fluent;assembly=FluentIcons.Avalonia.Fluent"
+             xmlns:avalonia1="clr-namespace:FluentIcons.Avalonia.Fluent;assembly=FluentIcons.Avalonia.Fluent"
              xmlns:other="clr-namespace:MFAAvalonia.ViewModels.Other"
-             xmlns:dashboard="clr-namespace:MFAAvalonia.Views.UserControls.Dashboard">
+             xmlns:dashboard="clr-namespace:MFAAvalonia.Views.UserControls.Dashboard"
+             xmlns:extensions="clr-namespace:MFAAvalonia.Extensions">
     <Design.DataContext>
         <pages:TaskQueueViewModel />
     </Design.DataContext>
     <UserControl.Resources>
-        <ContextMenu x:Key="TaskMenu">
-            <MenuItem IsEnabled="{Binding Path=ActiveTab.TaskQueueViewModel.Idle, Source={x:Static helper:Instances.InstanceTabBarViewModel}}"
+        <ContextMenu x:Key="TaskMenu"
+                     Opening="TaskMenu_OnOpening">
+            <MenuItem x:Name="TaskMenuRunSingle"
                       Click="RunSingleTask"
-                      Header="{markup:I18n {x:Static helper:LangKeys.RunSingle}}" />
-            <MenuItem IsEnabled="{Binding Path=ActiveTab.TaskQueueViewModel.Idle, Source={x:Static helper:Instances.InstanceTabBarViewModel}}"
+                      Header="{markup:I18n {x:Static helper:LangKeys.RunSingle}}">
+                <MenuItem.Icon>
+                    <avalonia1:FluentIcon Icon="Play" IconSize="Size16" IconVariant="Regular" />
+                </MenuItem.Icon>
+            </MenuItem>
+            <MenuItem x:Name="TaskMenuRunCheckedFromCurrent"
                       Click="RunCheckedFromCurrent"
-                      Header="{markup:I18n {x:Static helper:LangKeys.RunCheckedFromCurrent}}" />
-            <MenuItem Click="EditTaskRemark"
-                      Header="{markup:I18n {x:Static helper:LangKeys.TaskRemarkMenu}}" />
-            <MenuItem Click="Delete"
-                      Header="{markup:I18n {x:Static helper:LangKeys.Delete}}" />
+                      Header="{markup:I18n {x:Static helper:LangKeys.RunCheckedFromCurrent}}">
+                <MenuItem.Icon>
+                    <avalonia1:FluentIcon Icon="ArrowRight" IconSize="Size16" IconVariant="Regular" />
+                </MenuItem.Icon>
+            </MenuItem>
+            <Separator />
+            <MenuItem x:Name="TaskMenuCopy"
+                      Click="CopyTask"
+                      InputGesture="Ctrl+C"
+                      Header="{markup:I18n {x:Static helper:LangKeys.Copy}}">
+                <MenuItem.Icon>
+                    <avalonia1:FluentIcon Icon="Copy" IconSize="Size16" IconVariant="Regular" />
+                </MenuItem.Icon>
+            </MenuItem>
+            <MenuItem x:Name="TaskMenuPaste"
+                      Click="PasteTask"
+                      InputGesture="Ctrl+V"
+                      Header="{markup:I18n {x:Static helper:LangKeys.Paste}}">
+                <MenuItem.Icon>
+                    <avalonia1:FluentIcon Icon="ClipboardPaste" IconSize="Size16" IconVariant="Regular" />
+                </MenuItem.Icon>
+            </MenuItem>
+            <Separator />
+            <MenuItem x:Name="TaskMenuRemark"
+                      Click="EditTaskRemark"
+                      Header="{markup:I18n {x:Static helper:LangKeys.TaskRemarkMenu}}">
+                <MenuItem.Icon>
+                    <avalonia1:FluentIcon Icon="CommentEdit" IconSize="Size16" IconVariant="Regular" />
+                </MenuItem.Icon>
+            </MenuItem>
+            <Separator />
+            <MenuItem x:Name="TaskMenuDelete"
+                      Click="Delete"
+                      Classes="DangerContextDelete"
+                      InputGesture="Delete"
+                      Header="{markup:I18n {x:Static helper:LangKeys.Delete}}">
+                <MenuItem.Icon>
+                    <avalonia1:FluentIcon
+                        Foreground="{DynamicResource SukiDangerColor}"
+                        Icon="Delete"
+                        IconSize="Size16"
+                        IconVariant="Regular" />
+                </MenuItem.Icon>
+            </MenuItem>
         </ContextMenu>
     </UserControl.Resources>
     <UserControl.Styles>
+        <Style Selector="Path.TaskRunSpinner">
+            <Setter Property="RenderTransformOrigin" Value="50%,50%" />
+            <Setter Property="RenderTransform">
+                <RotateTransform Angle="0" />
+            </Setter>
+            <Style.Animations>
+                <Animation Duration="0:0:0.9" IterationCount="INFINITE">
+                    <KeyFrame Cue="0%">
+                        <Setter Property="RotateTransform.Angle" Value="0" />
+                    </KeyFrame>
+                    <KeyFrame Cue="100%">
+                        <Setter Property="RotateTransform.Angle" Value="360" />
+                    </KeyFrame>
+                </Animation>
+            </Style.Animations>
+        </Style>
         <Style Selector="Button.SyncButton Path">
             <Setter Property="RenderTransformOrigin" Value="50%,50%" />
             <Setter Property="Margin" Value="1" />
@@ -286,7 +346,7 @@
     <Grid ClipToBounds="False" Margin="0,0,0,0" RowDefinitions="Auto,*" x:Name="MainGrid">
 
         <!-- 第一行：顶部工具栏（资源选择 + 连接设置） -->
-        <suki:GlassCard Grid.Row="0" Margin="15,15,15,5" Padding="12,8" IsAnimated="False">
+        <suki:GlassCard Grid.Row="0" Margin="15,15,15,5" Padding="12,8" IsAnimated="False" Classes="ScenicPanel">
             <Grid x:Name="TopToolbar" RowDefinitions="Auto,Auto">
                 <Grid x:Name="TopToolbarWide">
                     <Grid.ColumnDefinitions>
@@ -296,6 +356,31 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
+                    <!-- 配置切换已移至设置界面，此处注释掉 -->
+                    <!-- <Grid x:Name="ConfigSelectorPanel" Grid.Column="0" VerticalAlignment="Center"
+                          ColumnDefinitions="Auto,*">
+                        <TextBlock FontSize="12" Grid.Column="0"
+                                   FontWeight="Bold" Foreground="{DynamicResource SukiLowText}"
+                                   Text="{markup:I18n {x:Static helper:LangKeys.CurrentConfig}}"
+                                   VerticalAlignment="Center" />
+                        <ComboBox Margin="8 0 0 0" Grid.Column="1"
+                                  ex:ComboBoxExtensions.DisableNavigationOnLostFocus="True"
+                                  IsEnabled="{Binding Idle}"
+                                  ItemsSource="{Binding ConfigurationList}"
+                                  SelectedValue="{Binding CurrentConfiguration, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                  SelectedValueBinding="{Binding Name}"
+                                  MinWidth="120">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                    </Grid> -->
+                    <!-- 分隔符已注释 -->
+                    <!-- <Border x:Name="Spliter1" Grid.Column="1" Width="1" Height="30"
+                            Background="{DynamicResource SukiControlBorderBrush}" Margin="20,0" /> -->
+    
                     <!-- 左侧：资源选择 -->
                     <Grid x:Name="ResourceSelectorPanel" Grid.Column="0" VerticalAlignment="Center"
                           ColumnDefinitions="Auto,*">
@@ -305,7 +390,7 @@
                                    VerticalAlignment="Center" />
                         <ComboBox Margin="8 0 0 0" Grid.Column="1"
                                   ex:ComboBoxExtensions.DisableNavigationOnLostFocus="True"
-                                  IsEnabled="{Binding IsResourceSelectionEnabled}"
+                                  IsEnabled="{Binding Idle}"
                                   ItemsSource="{Binding CurrentResources}"
                                   MinWidth="150" HorizontalAlignment="Stretch"
                                   SelectedValue="{Binding CurrentResource, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
@@ -362,7 +447,7 @@
                                    VerticalAlignment="Center" />
                         <ComboBox Margin="8 0 0 0" Grid.Column="1" x:Name="ControllerComboBox"
                                   ex:ComboBoxExtensions.DisableNavigationOnLostFocus="True"
-                                  IsEnabled="{Binding IsControllerSelectionEnabled}"
+                                  IsEnabled="{calcBinding:Binding '!LockController and Idle',Source={x:Static helper:Instances.RootViewModel}}"
                                   ItemsSource="{Binding ControllerOptions}"
                                   SelectedItem="{Binding SelectedController, Mode=TwoWay}"
                                   MinWidth="120" VerticalAlignment="Center">
@@ -421,25 +506,35 @@
                         <ComboBox Grid.Column="1" x:Name="DeviceComboBox"
                                   ex:ComboBoxExtensions.DisableNavigationOnLostFocus="True"
                                   Classes="LimitWidth" Height="35"
-                                  IsEnabled="{Binding Idle}"
+                                  IsEnabled="{Binding CurrentInstanceIdle, Source={x:Static helper:Instances.RootViewModel}}"
                                   ItemsSource="{Binding Devices}"
+                                  PlaceholderText="{Binding CurrentDevicePlaceholderText}"
+                                  PlaceholderForeground="{DynamicResource SukiDisabledText}"
                                   MinWidth="100"
                                   HorizontalAlignment="Stretch"
-                                  SelectedValue="{Binding CurrentDevice, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}">
+                                  SelectedItem="{Binding CurrentDevice, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}">
+                            <ComboBox.Styles>
+                                <Style Selector="ComboBox /template/ TextBlock#PlaceholderTextBlock">
+                                    <Setter Property="Foreground" Value="{DynamicResource SukiDisabledText}" />
+                                </Style>
+                            </ComboBox.Styles>
                             <ToolTip.Tip>
-                                <TextBlock
-                                    Text="{Binding CurrentDevice, Converter={converters:DeviceDisplayConverter}}" />
+                                <TextBlock Text="{Binding CurrentDeviceTooltipText}" />
                             </ToolTip.Tip>
-                            <ComboBox.DataTemplates>
-                                <DataTemplate DataType="binding:AdbDeviceInfo">
+                            <ComboBox.SelectionBoxItemTemplate>
+                                <DataTemplate>
                                     <TextBlock HorizontalAlignment="Left"
+                                               Foreground="{DynamicResource SukiText}"
                                                Text="{Binding Converter={converters:DeviceDisplayConverter}}" />
                                 </DataTemplate>
-                                <DataTemplate DataType="binding:DesktopWindowInfo">
+                            </ComboBox.SelectionBoxItemTemplate>
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate>
                                     <TextBlock HorizontalAlignment="Left"
-                                               Text="{Binding Name}" />
+                                               Foreground="{DynamicResource SukiText}"
+                                               Text="{Binding Converter={converters:DeviceDisplayConverter}, ConverterParameter=Dropdown}" />
                                 </DataTemplate>
-                            </ComboBox.DataTemplates>
+                            </ComboBox.ItemTemplate>
                         </ComboBox>
                     </Grid>
                     <StackPanel x:Name="ConnectionButtonsPanel" Grid.Column="4" Orientation="Horizontal"
@@ -462,7 +557,7 @@
                         <Button Classes="BasicTight TaskQueueBasicTight"
                                 ClipToBounds="False"
                                 Command="{Binding CustomAdbCommand}"
-                                IsEnabled="{Binding Idle}"
+                                  IsEnabled="{Binding CurrentInstanceIdle, Source={x:Static helper:Instances.RootViewModel}}"
                                 IsVisible="{calcBinding:Binding 'CurrentController == maa:MaaControllerTypes.Adb'}"
                                 Padding="0" ToolTip.Tip="{markup:I18n {x:Static helper:LangKeys.Custom}}">
                             <avalonia1:FluentIcon Height="18" Icon="DesktopEdit" IconSize="Size16"
@@ -511,8 +606,18 @@
                                   Stretch="Uniform"
                                   Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
                         </Button>
-                        <ContentControl
-                            Content="{Binding IsConnected, Converter={StaticResource ConnectedConditionConverter}}" />
+                        <Button Classes="BasicTight TaskQueueBasicTight"
+                                Click="ConnectionStatusButton_OnClick"
+                                IsEnabled="{Binding Idle}"
+                                Padding="0"
+                                Width="24"
+                                Height="24"
+                                HorizontalContentAlignment="Center"
+                                VerticalContentAlignment="Center"
+                                ToolTip.Tip="{markup:I18n {x:Static helper:LangKeys.ConnectionSettings}}">
+                            <ContentControl
+                                Content="{Binding IsConnected, Converter={StaticResource ConnectedConditionConverter}}" />
+                        </Button>
                         <Border x:Name="TaskToggleBorder" Height="30"
                                 CornerRadius="999"
                                 ClipToBounds="True"
@@ -576,6 +681,31 @@
                 </Grid>
                 <Grid x:Name="TopToolbarCompact" IsVisible="False" RowDefinitions="Auto,Auto">
                     <Grid x:Name="TopToolbarCompactRow1" Grid.Row="0" ColumnDefinitions="*,Auto">
+                        <!-- 配置切换已移至设置界面，此处注释掉 -->
+                        <!-- <Grid x:Name="ConfigSelectorPanelCompact" Grid.Column="0" VerticalAlignment="Center"
+                              ColumnDefinitions="Auto,*">
+                            <TextBlock FontSize="12" Grid.Column="0"
+                                       FontWeight="Bold" Foreground="{DynamicResource SukiLowText}"
+                                       Text="{markup:I18n {x:Static helper:LangKeys.CurrentConfig}}"
+                                       VerticalAlignment="Center" />
+                            <ComboBox Margin="8 0 0 0" Grid.Column="1"
+                                      ex:ComboBoxExtensions.DisableNavigationOnLostFocus="True"
+                                      IsEnabled="{Binding Idle}"
+                                      ItemsSource="{Binding ConfigurationList}"
+                                      SelectedValue="{Binding CurrentConfiguration, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                      SelectedValueBinding="{Binding Name}"
+                                      MinWidth="120">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                        </Grid> -->
+                        <!-- 分隔符已注释 -->
+                        <!-- <Border x:Name="Spliter1Compact" Grid.Column="1" Width="1" Height="30"
+                                Background="{DynamicResource SukiControlBorderBrush}" Margin="20,0" /> -->
+
                         <Grid x:Name="ResourceSelectorPanelCompact" Grid.Column="0" VerticalAlignment="Center"
                               ColumnDefinitions="Auto,*">
                             <TextBlock FontSize="12" Grid.Column="0"
@@ -584,7 +714,7 @@
                                        VerticalAlignment="Center" />
                             <ComboBox Margin="8 0 0 0" Grid.Column="1"
                                       ex:ComboBoxExtensions.DisableNavigationOnLostFocus="True"
-                                      IsEnabled="{Binding IsResourceSelectionEnabled}"
+                                      IsEnabled="{Binding Idle}"
                                       ItemsSource="{Binding CurrentResources}"
                                       MinWidth="150" HorizontalAlignment="Stretch"
                                       SelectedValue="{Binding CurrentResource, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
@@ -703,7 +833,7 @@
                                        VerticalAlignment="Center" />
                             <ComboBox Margin="8 0 0 0" Grid.Column="1"
                                       ex:ComboBoxExtensions.DisableNavigationOnLostFocus="True"
-                                      IsEnabled="{Binding IsControllerSelectionEnabled}"
+                                  IsEnabled="{calcBinding:Binding '!LockController and CurrentInstanceIdle',Source={x:Static helper:Instances.RootViewModel}}"
                                       ItemsSource="{Binding ControllerOptions}"
                                       SelectedItem="{Binding SelectedController, Mode=TwoWay}"
                                       MinWidth="120" VerticalAlignment="Center">
@@ -761,25 +891,35 @@
                             <ComboBox Grid.Column="1"
                                       ex:ComboBoxExtensions.DisableNavigationOnLostFocus="True"
                                       Classes="LimitWidth" Height="35"
-                                      IsEnabled="{Binding Idle}"
+                                  IsEnabled="{Binding CurrentInstanceIdle, Source={x:Static helper:Instances.RootViewModel}}"
                                       ItemsSource="{Binding Devices}"
+                                      PlaceholderText="{Binding CurrentDevicePlaceholderText}"
+                                      PlaceholderForeground="{DynamicResource SukiDisabledText}"
                                       MinWidth="100"
                                       HorizontalAlignment="Stretch"
-                                      SelectedValue="{Binding CurrentDevice, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}">
+                                      SelectedItem="{Binding CurrentDevice, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}">
+                                <ComboBox.Styles>
+                                    <Style Selector="ComboBox /template/ TextBlock#PlaceholderTextBlock">
+                                        <Setter Property="Foreground" Value="{DynamicResource SukiDisabledText}" />
+                                    </Style>
+                                </ComboBox.Styles>
                                 <ToolTip.Tip>
-                                    <TextBlock
-                                        Text="{Binding CurrentDevice, Converter={converters:DeviceDisplayConverter}}" />
+                                    <TextBlock Text="{Binding CurrentDeviceTooltipText}" />
                                 </ToolTip.Tip>
-                                <ComboBox.DataTemplates>
-                                    <DataTemplate DataType="binding:AdbDeviceInfo">
+                                <ComboBox.SelectionBoxItemTemplate>
+                                    <DataTemplate>
                                         <TextBlock HorizontalAlignment="Left"
+                                                   Foreground="{DynamicResource SukiText}"
                                                    Text="{Binding Converter={converters:DeviceDisplayConverter}}" />
                                     </DataTemplate>
-                                    <DataTemplate DataType="binding:DesktopWindowInfo">
+                                </ComboBox.SelectionBoxItemTemplate>
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate>
                                         <TextBlock HorizontalAlignment="Left"
-                                                   Text="{Binding Name}" />
+                                                   Foreground="{DynamicResource SukiText}"
+                                                   Text="{Binding Converter={converters:DeviceDisplayConverter}, ConverterParameter=Dropdown}" />
                                     </DataTemplate>
-                                </ComboBox.DataTemplates>
+                                </ComboBox.ItemTemplate>
                             </ComboBox>
                         </Grid>
 
@@ -857,8 +997,7 @@
                         </StackPanel>
                     </Grid>
                 </Grid>
-                <WrapPanel x:Name="InlineResourceOptionsPanel" Grid.Row="1"
-                           Margin="0,6,0,0" IsVisible="False" />
+                <WrapPanel x:Name="InlineResourceOptionsPanel" Grid.Row="1" Margin="0,6,0,0" IsVisible="False" />
             </Grid>
         </suki:GlassCard>
 
@@ -868,66 +1007,39 @@
                                      Columns="12"
                                      Rows="8"
                                      CellSpacing="10">
-            <dashboard:DashboardCard x:Name="TaskStartEndCard"
-                                     CardId="task_start_end"
-                                     GridColumn="0"
-                                     GridRow="0"
-                                     GridColumnSpan="4"
-                                     GridRowSpan="2"
-                                     ExpandedColumnSpan="4"
-                                     ExpandedRowSpan="2">
+            <dashboard:DashboardCard x:Name="TaskStartEndCard" CardId="task_start_end"
+                                     GridColumn="0" GridRow="0" GridColumnSpan="4" GridRowSpan="2"
+                                     ExpandedColumnSpan="4" ExpandedRowSpan="2">
                 <dashboard:DashboardCard.TitleContent>
-                    <StackPanel Orientation="Horizontal" Spacing="4">
-                        <TextBlock FontSize="12"
-                                   FontWeight="SemiBold"
-                                   Foreground="{DynamicResource SukiLowText}"
-                                   Text="MaaYuan自动化任务"
-                                   VerticalAlignment="Center" />
-                    </StackPanel>
+                    <TextBlock Text="MaaYuan 自动化任务" FontSize="12" FontWeight="SemiBold"
+                               Foreground="{DynamicResource SukiLowText}" />
                 </dashboard:DashboardCard.TitleContent>
-                <Grid Margin="10,6,10,8"
-                      x:DataType="settings:StartSettingsUserControlModel"
-                      DataContext="{x:Static helper:Instances.StartSettingsUserControlModel}">
-                    <StackPanel Spacing="8"
-                                VerticalAlignment="Center">
-                        <TextBlock
-                            IsVisible="{Binding IsMultiInstance, Source={x:Static helper:Instances.InstanceTabBarViewModel}}"
-                            Text="{markup:I18n {x:Static helper:LangKeys.AutoStartUnavailableInMultiInstance}}"
-                            FontSize="12"
-                            Foreground="{DynamicResource SukiLowText}"
-                            TextWrapping="Wrap"
-                            HorizontalAlignment="Center"
-                            VerticalAlignment="Center" />
+                <StackPanel Margin="10,6,10,8" Spacing="6"
+                            IsEnabled="{Binding Idle}">
+                    <DockPanel IsVisible="{Binding HasDesktopProfiles}">
+                        <ComboBox DockPanel.Dock="Right" ItemsSource="{Binding DesktopProfileNames}"
+                                  SelectedItem="{Binding SelectedDesktopProfile, Mode=TwoWay}" MinWidth="120" />
+                        <TextBlock Text="当前配置" VerticalAlignment="Center" />
+                    </DockPanel>
+                    <StackPanel x:DataType="startSettings:StartSettingsUserControlModel"
+                                DataContext="{x:Static helper:Instances.StartSettingsUserControlModel}" Spacing="6">
+                        <TextBlock IsVisible="{Binding IsMultiInstance, Source={x:Static helper:Instances.InstanceTabBarViewModel}}"
+                                   Text="{markup:I18n {x:Static helper:LangKeys.AutoStartUnavailableInMultiInstance}}" TextWrapping="Wrap"
+                                   Foreground="{DynamicResource SukiLowText}" />
                         <DockPanel IsVisible="{Binding IsSingleInstance, Source={x:Static helper:Instances.InstanceTabBarViewModel}}">
-                            <ComboBox DockPanel.Dock="Right"
-                                      ex:ComboBoxExtensions.DisableNavigationOnLostFocus="True"
-                                      DisplayMemberBinding="{Binding Name}"
-                                      IsEnabled="{Binding DataContext.Idle, ElementName=MainGrid}"
-                                      ItemsSource="{Binding BeforeTaskList}"
-                                      SelectedValue="{Binding BeforeTask}"
-                                      SelectedValueBinding="{Binding ResourceKey}"
-                                      Width="180" />
-                            <TextBlock FontSize="12"
-                                       FontWeight="SemiBold"
-                                       Text="{markup:I18n {x:Static helper:LangKeys.AutoStartOption}}"
-                                       VerticalAlignment="Center" />
+                            <ComboBox DockPanel.Dock="Right" ItemsSource="{Binding BeforeTaskList}"
+                                      DisplayMemberBinding="{Binding Name}" SelectedValueBinding="{Binding ResourceKey}"
+                                      SelectedValue="{Binding BeforeTask}" MinWidth="120" />
+                            <TextBlock Text="{markup:I18n {x:Static helper:LangKeys.AutoStartOption}}" VerticalAlignment="Center" />
                         </DockPanel>
                         <DockPanel>
-                            <ComboBox DockPanel.Dock="Right"
-                                      ex:ComboBoxExtensions.DisableNavigationOnLostFocus="True"
-                                      DisplayMemberBinding="{Binding Name}"
-                                      IsEnabled="{Binding DataContext.Idle, ElementName=MainGrid}"
-                                      ItemsSource="{Binding AfterTaskList}"
-                                      SelectedValue="{Binding AfterTask}"
-                                      SelectedValueBinding="{Binding ResourceKey}"
-                                      Width="180" />
-                            <TextBlock FontSize="12"
-                                       FontWeight="SemiBold"
-                                       Text="{markup:I18n {x:Static helper:LangKeys.AfterTaskOption}}"
-                                       VerticalAlignment="Center" />
+                            <ComboBox DockPanel.Dock="Right" ItemsSource="{Binding AfterTaskList}"
+                                      DisplayMemberBinding="{Binding Name}" SelectedValueBinding="{Binding ResourceKey}"
+                                      SelectedValue="{Binding AfterTask}" MinWidth="120" />
+                            <TextBlock Text="{markup:I18n {x:Static helper:LangKeys.AfterTaskOption}}" VerticalAlignment="Center" />
                         </DockPanel>
                     </StackPanel>
-                </Grid>
+                </StackPanel>
             </dashboard:DashboardCard>
 
             <dashboard:DashboardCard x:Name="SettingCard"
@@ -971,8 +1083,8 @@
                               HorizontalAlignment="Stretch"
                               VerticalAlignment="Stretch"
                               VerticalScrollBarVisibility="Auto"
-                              OpacityMask="{Binding (ex:ScrollViewerExtensions.EdgeFadeMask), ElementName=SettingsContent}"
-                              ex:ScrollViewerExtensions.EnableEdgeFade="True">
+                              OpacityMask="{Binding (extensions:ScrollViewerExtensions.EdgeFadeMask), ElementName=SettingsContent}"
+                              extensions:ScrollViewerExtensions.EnableEdgeFade="True">
                     <Grid>
                         <StackPanel IsVisible="{calcBinding:Binding 'IsCommon'}"
                                     x:Name="CommonOptionSettings"
@@ -1011,44 +1123,44 @@
                                 ClipToBounds="False"
                                 Command="{Binding SelectAllCommand}"
                                 Height="16"
-                                IsEnabled="{Binding Idle}"
+                                IsEnabled="{Binding CurrentInstanceIdle, Source={x:Static helper:Instances.RootViewModel}}"
                                 Margin="7,0,0,0"
                                 Padding="0"
                                 ToolTip.Tip="{markup:I18n {x:Static helper:LangKeys.SelectAll}}"
                                 Width="16">
-                            <fluent:FluentIcon Icon="SelectAllOn" IconSize="Size16" IconVariant="Regular" />
+                            <avalonia1:FluentIcon Icon="SelectAllOn" IconSize="Size16" IconVariant="Regular" />
                         </Button>
                         <Button Classes="BasicTight TaskQueueBasicTight"
                                 ClipToBounds="False"
                                 Command="{Binding SelectNoneCommand}"
                                 Height="16"
-                                IsEnabled="{Binding Idle}"
+                                IsEnabled="{Binding CurrentInstanceIdle, Source={x:Static helper:Instances.RootViewModel}}"
                                 Margin="7,0,0,0"
                                 Padding="0"
                                 ToolTip.Tip="{markup:I18n {x:Static helper:LangKeys.DeselectAll}}"
                                 Width="16">
-                            <fluent:FluentIcon Icon="SelectAllOff" IconSize="Size16" IconVariant="Regular" />
+                            <avalonia1:FluentIcon Icon="SelectAllOff" IconSize="Size16" IconVariant="Regular" />
                         </Button>
                         <Button Classes="BasicTight TaskQueueBasicTight"
                                 ClipToBounds="False"
                                 Command="{Binding AddTaskCommand}"
                                 Height="16"
-                                IsEnabled="{Binding Idle}"
+                                IsEnabled="{Binding CurrentInstanceIdle, Source={x:Static helper:Instances.RootViewModel}}"
                                 Margin="7,0,0,0"
                                 Padding="0"
                                 ToolTip.Tip="{markup:I18n {x:Static helper:LangKeys.AddTask}}">
-                            <fluent:FluentIcon Icon="AddSquareMultiple" IconSize="Size16" IconVariant="Regular" />
+                            <avalonia1:FluentIcon Icon="AddSquareMultiple" IconSize="Size16" IconVariant="Regular" />
                         </Button>
                         <Button Classes="BasicTight TaskQueueBasicTight SyncButton"
                                 Command="{Binding ResetTasksCommand}"
-                                IsEnabled="{Binding Idle}"
+                                IsEnabled="{Binding CurrentInstanceIdle, Source={x:Static helper:Instances.RootViewModel}}"
                                 Margin="2,0,2,0"
                                 Padding="0"
                                 Width="24"
                                 Height="24"
                                 HorizontalContentAlignment="Center"
                                 VerticalContentAlignment="Center"
-                                ToolTip.Tip="{markup:I18n {x:Static helper:LangKeys.Reset}}">
+                                ToolTip.Tip="{Binding ResetTasksTip}">
                             <Path Data="{StaticResource RefreshGeometry}"
                                   Width="16"
                                   Height="16"
@@ -1111,14 +1223,13 @@
                 </dashboard:DashboardCard.HeaderActions>
                 <Grid>
                     <ListBox Classes="Fluent"
-                             DragDrop.AllowDrop="{Binding Idle}"
-                             ex:DragDropExtensions.EnableDragDrop="True"
-                             ex:DragDropExtensions.DragStartThreshold="2"
-                             ex:DragDropExtensions.EnableAnimation="True"
-                             ex:ScrollViewerExtensions.EnableEdgeFade="True"
+                             DragDrop.AllowDrop="{Binding Idle,Source={x:Static helper:Instances.RootViewModel}}"
+                             extensions:DragDropExtensions.EnableDragDrop="True"
+                             extensions:DragDropExtensions.DragStartThreshold="2"
+                             extensions:DragDropExtensions.EnableAnimation="True"
+                             extensions:ScrollViewerExtensions.EnableEdgeFade="True"
                              ItemsSource="{Binding Path=TaskItemViewModels}"
                              Margin="0,3,0,0"
-                             MinHeight="150"
                              HorizontalAlignment="Stretch"
                              ScrollViewer.VerticalScrollBarVisibility="Auto"
                              SelectionChanged="SelectingItemsControl_OnSelectionChanged"
@@ -1130,57 +1241,122 @@
                             </ItemsPanelTemplate>
                         </ListBox.ItemsPanel>
                         <ListBox.Styles>
-                            <Style Selector="ListBoxItem" x:DataType="valueType:DragItemViewModel">
-                                <Setter Property="IsVisible" Value="{Binding IsTaskSupported}" />
+                            <Style Selector="ListBoxItem">
                             </Style>
                         </ListBox.Styles>
                         <ListBox.ItemTemplate>
                             <DataTemplate>
+                                <Panel>
+                                <Border BorderBrush="#E85D75" BorderThickness="1" CornerRadius="8"
+                                        Margin="-2" Padding="2"
+                                        IsVisible="{Binding HasValidationError}" IsHitTestVisible="False"/>
                                 <Grid ToolTip.Tip="{markup:I18n {x:Static helper:LangKeys.TooltipDragLabel}}"
                                       Background="Transparent"
-                                      ex:DragDropExtensions.LimitDragDrop="True"
-                                      ColumnDefinitions="*,Auto"
+                                      extensions:DragDropExtensions.LimitDragDrop="True"
+                                      ColumnDefinitions="Auto,*,36,20,3,18"
                                       ContextMenu="{StaticResource TaskMenu}"
+                                      PointerPressed="TaskItem_OnPointerPressed"
+                                      ContextRequested="TaskItem_OnContextRequested"
                                       x:Name="ListGrid">
                                     <CheckBox IsThreeState="True"
-                                              Content="{Binding }"
                                               Grid.Column="0"
-                                              MinWidth="150"
-                                              ex:CheckBoxExtensions.EnableRightClickNull="{Binding !IsResourceOptionItem}"
-                                              HorizontalAlignment="Left"
-                                              ex:CheckBoxExtensions.LimitDragDrop="True"
-                                              IsEnabled="{Binding !IsResourceOptionItem}"
-                                              IsChecked="{Binding IsCheckedWithNull}">
-                                        <CheckBox.ContentTemplate>
-                                            <DataTemplate x:DataType="valueType:DragItemViewModel">
-                                                <Grid ColumnDefinitions="Auto,*">
-                                                    <controls:DisplayIcon Grid.Column="0"
-                                                                          IconSource="{Binding ResolvedIcon}"
-                                                                          IconSize="20"
-                                                                          IsVisible="{Binding HasIcon}"
-                                                                          Margin="0,0,6,0"
-                                                                          VerticalAlignment="Center" />
-                                                    <TextBlock Grid.Column="1"
-                                                               Text="{Binding Name}"
-                                                               TextTrimming="CharacterEllipsis"
-                                                               TextWrapping="NoWrap" />
-                                                </Grid>
-                                            </DataTemplate>
-                                        </CheckBox.ContentTemplate>
-                                    </CheckBox>
+                                              MinWidth="0"
+                                              Margin="0,0,8,0"
+                                              extensions:CheckBoxExtensions.EnableRightClickNull="{Binding !IsResourceOptionItem}"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              extensions:CheckBoxExtensions.LimitDragDrop="True"
+                                              IsEnabled="{Binding CanToggleCheck}"
+                                              IsChecked="{Binding IsCheckedWithNull}" />
+                                    <Grid Grid.Column="1"
+                                          ColumnDefinitions="Auto,*"
+                                          Background="Transparent"
+                                          MinWidth="0"
+                                          VerticalAlignment="Center">
+                                        <controls:DisplayIcon Grid.Column="0"
+                                                              IconSource="{Binding ResolvedIcon}"
+                                                              IconSize="20"
+                                                              IsVisible="{Binding HasIcon}"
+                                                              Margin="0,0,6,0"
+                                                              VerticalAlignment="Center" />
+                                        <StackPanel Grid.Column="1">
+                                        <TextBlock
+                                                   Text="{Binding Name}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   TextWrapping="NoWrap"
+                                                   VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding UnavailableReason}"
+                                                   IsVisible="{Binding HasUnavailableReason}"
+                                                   Foreground="{DynamicResource SukiDangerColor}"
+                                                   FontSize="11" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Grid>
+                                    <TextBlock Grid.Column="2"
+                                               Width="36"
+                                               Text="{Binding RunElapsedText}"
+                                               Foreground="{DynamicResource SukiLowText}"
+                                               FontSize="11"
+                                               TextAlignment="Right"
+                                               IsVisible="{Binding IsRunElapsedVisible}"
+                                               VerticalAlignment="Center" />
                                     <RadioButton Classes="Icon"
                                                  Background="Transparent"
                                                  IsHitTestVisible="False"
                                                  BorderThickness="0"
                                                  IsChecked="{Binding EnableSetting}"
-                                                 Grid.Column="1"
-                                                 ex:IconElement.Width="16"
-                                                 ex:IconElement.Height="16"
-                                                 ex:IconElement.Geometry="{x:Static suki:Icons.Setting}"
+                                                 Grid.Column="3"
+                                                 Width="24"
+                                                 MinWidth="0"
+                                                 Padding="0"
+                                                 extensions:IconElement.Width="16"
+                                                 extensions:IconElement.Height="16"
+                                                 extensions:IconElement.Geometry="{x:Static suki:Icons.Setting}"
                                                  GroupName="TaskSettings"
                                                  IsVisible="{Binding IsVisible}"
-                                                 HorizontalContentAlignment="Right" />
+                                                 HorizontalContentAlignment="Center" />
+                                    <Grid Grid.Column="5" Width="18" Height="20"
+                                          IsVisible="{Binding IsRunStatusVisible}"
+                                          VerticalAlignment="Center">
+                                        <Path Width="15" Height="15" Stretch="Uniform"
+                                              Classes="TaskRunSpinner"
+                                              Data="{x:Static suki:Icons.Refresh}"
+                                              Fill="{DynamicResource SukiPrimaryColor}"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              IsVisible="{Binding IsRunRunning}" />
+                                        <Path Width="15" Height="15" Stretch="Uniform"
+                                              Data="{x:Static suki:Icons.CircleCheck}"
+                                              Fill="{DynamicResource SukiSuccessColor}"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              IsVisible="{Binding IsRunSucceeded}" />
+                                        <Path Width="15" Height="15" Stretch="Uniform"
+                                              Data="{x:Static suki:Icons.CircleClose}"
+                                              Fill="{DynamicResource SukiDangerColor}"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              IsVisible="{Binding IsRunFailed}" />
+                                        <Path Width="15" Height="15" Stretch="Uniform"
+                                              Data="{x:Static suki:Icons.CircleOutline}"
+                                              Fill="{DynamicResource SukiLowText}"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              IsVisible="{Binding IsRunQueued}" />
+                                        <Path Width="15" Height="15" Stretch="Uniform"
+                                              Data="{x:Static suki:Icons.Cancel}"
+                                              Fill="{DynamicResource SukiLowText}"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              IsVisible="{Binding IsRunStopped}" />
+                                        <Path Width="15" Height="15" Stretch="Uniform"
+                                              Data="{x:Static suki:Icons.CircleOutlineMinus}"
+                                              Fill="{DynamicResource SukiLowText}"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              IsVisible="{Binding IsRunSkipped}" />
+                                    </Grid>
                                 </Grid>
+                                </Panel>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
                     </ListBox>
@@ -1208,7 +1384,7 @@
                                              x:Name="Introduction"
                                              Margin="10,5,10,5">
                     <mdxaml:MarkdownScrollViewer.Engine>
-                        <ex:MarkdownExtension />
+                        <extensions:MarkdownExtension />
                     </mdxaml:MarkdownScrollViewer.Engine>
                     <mdxaml:MarkdownScrollViewer.Styles>
                         <StyleInclude Source="avares://MFAAvalonia.Core/Assets/Style/MdXamlDocStyle.axaml" />
@@ -1247,15 +1423,34 @@
                             Background="Transparent"
                             BorderBrush="{DynamicResource SukiControlBorderBrush}"
                             BorderThickness="0"
+                            MinWidth="260"
+                            MinHeight="160"
                             HorizontalAlignment="Center"
                             VerticalAlignment="Center">
                         <Border CornerRadius="12" ClipToBounds="True">
-                            <Image
-                                Source="{Binding LiveViewImage}"
-                                IsVisible="{Binding LiveViewImage, Converter={x:Static ObjectConverters.IsNotNull}}"
-                                Stretch="Uniform"
-                                HorizontalAlignment="Center"
-                                VerticalAlignment="Center" />
+                            <Grid>
+                                <StackPanel
+                                    IsVisible="{Binding LiveViewImage, Converter={x:Static ObjectConverters.IsNull}}"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center"
+                                    Spacing="8">
+                                    <avalonia1:FluentIcon Icon="Desktop"
+                                                          IconSize="Size32"
+                                                          Foreground="{DynamicResource SukiLowText}" />
+                                    <TextBlock
+                                        Text="{markup:I18n {x:Static helper:LangKeys.ScreenshotPlaceholder}}"
+                                        FontSize="13"
+                                        FontWeight="SemiBold"
+                                        Foreground="{DynamicResource SukiLowText}"
+                                        HorizontalAlignment="Center" />
+                                </StackPanel>
+                                <Image
+                                    Source="{Binding LiveViewImage}"
+                                    IsVisible="{Binding LiveViewImage, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                    Stretch="Uniform"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center" />
+                            </Grid>
                         </Border>
                     </Border>
 
@@ -1401,7 +1596,7 @@
                                 HorizontalAlignment="Right">
                         <Button Classes="BasicTight TaskQueueBasicTight"
                                 Command="{Binding ExportCommand}"
-                                IsEnabled="{Binding Idle}"
+                                IsEnabled="{Binding CurrentInstanceIdle, Source={x:Static helper:Instances.RootViewModel}}"
                                 Padding="0"
                                 Margin="3,-3,3,0"
                                 ToolTip.Tip="{markup:I18n {x:Static helper:LangKeys.ExportLog}}"
@@ -1432,14 +1627,19 @@
                         </Button>
                     </StackPanel>
                 </dashboard:DashboardCard.HeaderActions>
-                <ScrollViewer BorderBrush="LightGray"
+                <!-- 日志重新获得焦点时保留当前位置，避免旧的焦点项触发回滚。 -->
+                <ScrollViewer BringIntoViewOnFocusChange="False"
+                              BorderBrush="LightGray"
                               BorderThickness="1"
                               ClipToBounds="False"
                               Margin="15,8,10,5"
                               VerticalAlignment="Top"
                               VerticalContentAlignment="Top"
-                              ex:ScrollViewerExtensions.AutoScroll="True"
-                              ex:ScrollViewerExtensions.PanningMode="VerticalOnly">
+                              extensions:ScrollViewerExtensions.AutoScroll="True"
+                              extensions:ScrollViewerExtensions.PanningMode="VerticalOnly">
+                    <ScrollViewer.Styles>
+                        <StyleInclude Source="avares://MFAAvalonia.Core/Assets/Style/LogScrollStyles.axaml" />
+                    </ScrollViewer.Styles>
                     <ItemsControl ItemsSource="{Binding Path=LogItemViewModels}">
                         <ItemsControl.ItemsPanel>
                             <ItemsPanelTemplate>
@@ -1475,11 +1675,13 @@
                                                             Markdown="{Binding Content}"
                                                             Margin="0,4.8,0,0">
                                                         <mdxaml:MarkdownScrollViewer.Engine>
-                                                            <ex:MarkdownExtension />
+                                                            <extensions:MarkdownExtension />
                                                         </mdxaml:MarkdownScrollViewer.Engine>
                                                         <mdxaml:MarkdownScrollViewer.Styles>
                                                             <StyleInclude
                                                                 Source="avares://MFAAvalonia.Core/Assets/Style/MdXamlDocStyle.axaml" />
+                                                            <StyleInclude
+                                                                Source="avares://MFAAvalonia.Core/Assets/Style/MdXamlLogStyle.axaml" />
                                                         </mdxaml:MarkdownScrollViewer.Styles>
                                                         <mdxaml:MarkdownScrollViewer.Plugins>
                                                             <StaticResource ResourceKey="MdXamlPlugin" />
@@ -1546,8 +1748,8 @@
         <!--             </suki:GlassCard.Resources> -->
         <!--             <ScrollViewer x:Name="PopupSettingsContent" -->
         <!--                           VerticalScrollBarVisibility="Auto" -->
-        <!--                           OpacityMask="{Binding (ex:ScrollViewerExtensions.EdgeFadeMask), ElementName=PopupSettingsContent}" -->
-        <!--                           ex:ScrollViewerExtensions.EnableEdgeFade="True"> -->
+        <!--                           OpacityMask="{Binding (extensions:ScrollViewerExtensions.EdgeFadeMask), ElementName=PopupSettingsContent}" -->
+        <!--                           extensions:ScrollViewerExtensions.EnableEdgeFade="True"> -->
         <!--                 <Grid RowDefinitions="Auto,Auto"> -->
         <!--                     <suki:GroupBox Grid.Row="0" IsVisible="{Binding HasPopupSettings}" -->
         <!--                                    SeparatorMargin="{Binding ShowSettings, Converter={StaticResource PopupIfConditionConverter}}"> -->
@@ -1604,7 +1806,7 @@
         <!--                             <mdxaml:MarkdownScrollViewer x:Name="PopupIntroduction" -->
         <!--                                                          Markdown="{Binding PopupIntroductionContent}"> -->
         <!--                                 <mdxaml:MarkdownScrollViewer.Engine> -->
-        <!--                                     <ex:MarkdownExtension /> -->
+        <!--                                     <extensions:MarkdownExtension /> -->
         <!--                                 </mdxaml:MarkdownScrollViewer.Engine> -->
         <!--                                 <mdxaml:MarkdownScrollViewer.Styles> -->
         <!--                                     <StyleInclude -->

@@ -1,4 +1,3 @@
-using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using MFAAvalonia.Configuration;
@@ -6,11 +5,15 @@ using MFAAvalonia.Extensions.MaaFW;
 using MFAAvalonia.Extensions;
 using MFAAvalonia.Helper;
 using MFAAvalonia.Helper.ValueType;
+using MFAAvalonia.ViewModels.Pages;
+using MFAAvalonia.ViewModels.UsersControls.Settings;
 using SukiUI.Controls;
 using SukiUI.Dialogs;
 using SukiUI.MessageBox;
+using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 
@@ -19,220 +22,750 @@ namespace MFAAvalonia.ViewModels.Other;
 public partial class InstanceTabBarViewModel : ViewModelBase
 {
     public ObservableCollection<InstanceTabViewModel> Tabs { get; } = new();
+    public ObservableCollection<RecentClosedInstanceItem> RecentClosedTabs { get; } = new();
+    public string DropdownSearchWatermark => "InstanceDropdownSearch".ToLocalization();
+    public string OpenConfigsHeaderText => "InstanceDropdownOpenConfigs".ToLocalization();
+    public string RecentClosedHeaderText => "InstanceDropdownRecentClosed".ToLocalization();
+    public string NoOpenConfigsText => "InstanceDropdownNoOpenConfigs".ToLocalization();
+    public string NoRecentClosedText => "InstanceDropdownNoRecentClosed".ToLocalization();
+    public string CloseConfigTooltipText => "InstanceDropdownCloseConfig".ToLocalization();
+    public bool IsSingleInstance => MaaProcessorManager.Instance.GetAllInstanceIdsAndNames().Count <= 1;
+    public bool IsMultiInstance => !IsSingleInstance;
+    public bool HasRecentClosedItems => RecentClosedTabs.Count > 0;
+    public bool ShowRecentClosedSection => HasRecentClosedItems && IsRecentClosedExpanded;
 
-    [ObservableProperty]
-    private InstanceTabViewModel? _activeTab;
+    private bool _isReloading;
+    private readonly HashSet<string> _closingInstanceIds = new(StringComparer.Ordinal);
 
-    public bool IsSingleInstance => Tabs.Count <= 1;
-    public bool IsMultiInstance => Tabs.Count > 1;
+    [ObservableProperty] private InstanceTabViewModel? _activeTab;
+    [ObservableProperty] private bool _isDropdownOpen;
+    [ObservableProperty] private bool _hasInstancePresets;
+    [ObservableProperty] private List<MaaInterface.MaaInterfacePreset>? _instancePresets;
+    [ObservableProperty] private bool _isAddMenuOpen;
+    [ObservableProperty] private string _presetSearchText = string.Empty;
+
+    [ObservableProperty] private string _searchText = string.Empty;
+    [ObservableProperty] private bool _isOpenTabsExpanded = true;
+    [ObservableProperty] private bool _isRecentClosedExpanded = true;
+    [ObservableProperty] private bool _showOpenTabsEmptyState;
+    [ObservableProperty] private bool _showRecentClosedEmptyState;
+
+    public ObservableCollection<InstanceTabViewModel> FilteredTabs { get; } = new();
+    public ObservableCollection<RecentClosedInstanceItem> FilteredRecentClosedTabs { get; } = new();
+    public ObservableCollection<MaaInterface.MaaInterfacePreset> FilteredInstancePresets { get; } = new();
+
+    private static IDisposable BeginInstanceLogScope(string operation, string? instanceId = null, string? instanceName = null)
+    {
+        return LoggerHelper.PushContext(
+            source: "UI",
+            operation: operation,
+            instanceId: instanceId,
+            instanceName: instanceName);
+    }
+
+    partial void OnIsDropdownOpenChanged(bool value)
+    {
+        if (value)
+        {
+            SearchText = string.Empty;
+            RefreshFilteredTabs();
+            RefreshFilteredRecentClosedTabs();
+            RefreshInstancePresets();
+        }
+    }
+
+    partial void OnSearchTextChanged(string value)
+    {
+        RefreshFilteredTabs();
+        RefreshFilteredRecentClosedTabs();
+    }
+
+    partial void OnIsOpenTabsExpandedChanged(bool value)
+    {
+        ShowOpenTabsEmptyState = value && FilteredTabs.Count == 0;
+    }
+
+    partial void OnIsRecentClosedExpandedChanged(bool value)
+    {
+        ShowRecentClosedEmptyState = value && FilteredRecentClosedTabs.Count == 0;
+        OnPropertyChanged(nameof(ShowRecentClosedSection));
+    }
+
+    partial void OnPresetSearchTextChanged(string value)
+    {
+        RefreshFilteredInstancePresets();
+    }
+
+    partial void OnIsAddMenuOpenChanged(bool value)
+    {
+        if (value)
+        {
+            PresetSearchText = string.Empty;
+            RefreshFilteredInstancePresets();
+        }
+    }
+
+    private void RefreshFilteredTabs()
+    {
+        FilteredTabs.Clear();
+        var query = SearchText?.Trim() ?? string.Empty;
+        foreach (var tab in Tabs)
+        {
+            if (string.IsNullOrEmpty(query) || tab.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
+            {
+                FilteredTabs.Add(tab);
+            }
+        }
+
+        ShowOpenTabsEmptyState = IsOpenTabsExpanded && FilteredTabs.Count == 0;
+    }
+
+    private void RefreshFilteredRecentClosedTabs()
+    {
+        FilteredRecentClosedTabs.Clear();
+        var query = SearchText?.Trim() ?? string.Empty;
+        foreach (var item in RecentClosedTabs)
+        {
+            if (string.IsNullOrEmpty(query)
+                || item.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || item.MetaText.Contains(query, StringComparison.OrdinalIgnoreCase))
+            {
+                FilteredRecentClosedTabs.Add(item);
+            }
+        }
+
+        ShowRecentClosedEmptyState = IsRecentClosedExpanded && FilteredRecentClosedTabs.Count == 0;
+        OnPropertyChanged(nameof(HasRecentClosedItems));
+        OnPropertyChanged(nameof(ShowRecentClosedSection));
+    }
+
+    private void RefreshFilteredInstancePresets()
+    {
+        var sourceViewModel = GetNewInstanceSourceViewModel();
+        FilteredInstancePresets.Clear();
+        var presets = InstancePresets;
+        if (presets == null || presets.Count == 0)
+        {
+            return;
+        }
+
+        var query = PresetSearchText?.Trim() ?? string.Empty;
+        foreach (var preset in presets)
+        {
+            if (!IsPresetApplicableToSource(preset, sourceViewModel))
+            {
+                continue;
+            }
+
+            if (string.IsNullOrEmpty(query)
+                || (!string.IsNullOrWhiteSpace(preset.DisplayName)
+                    && preset.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase))
+                || (!string.IsNullOrWhiteSpace(preset.DisplayDescription)
+                    && preset.DisplayDescription.Contains(query, StringComparison.OrdinalIgnoreCase)))
+            {
+                FilteredInstancePresets.Add(preset);
+            }
+        }
+    }
+
+    private static bool IsPresetApplicableToSource(
+        MaaInterface.MaaInterfacePreset preset,
+        TaskQueueViewModel? sourceViewModel)
+    {
+        return sourceViewModel == null
+            || preset.IsApplicableTo(sourceViewModel.GetCurrentControllerName(), sourceViewModel.CurrentResource);
+    }
+
+    private TaskQueueViewModel? GetNewInstanceSourceViewModel()
+    {
+        return Tabs.LastOrDefault()?.TaskQueueViewModel;
+    }
+
+    [RelayCommand]
+    private void ToggleDropdown()
+    {
+        IsDropdownOpen = !IsDropdownOpen;
+    }
+
+    [RelayCommand]
+    private void ToggleOpenTabsExpanded()
+    {
+        IsOpenTabsExpanded = !IsOpenTabsExpanded;
+    }
+
+    [RelayCommand]
+    private void ToggleRecentClosedExpanded()
+    {
+        IsRecentClosedExpanded = !IsRecentClosedExpanded;
+    }
+
+    [RelayCommand]
+    private void SelectInstance(InstanceTabViewModel? tab)
+    {
+        if (tab != null)
+        {
+            LoggerHelper.UserAction(
+                "切换实例页签",
+                $"target={tab.Name} ({tab.InstanceId})",
+                operation: "SelectInstance",
+                instanceId: tab.InstanceId,
+                instanceName: tab.Name);
+            ActiveTab = tab;
+            IsDropdownOpen = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task ReopenRecentClosed(RecentClosedInstanceItem? item)
+    {
+        if (item == null || string.IsNullOrWhiteSpace(item.ConfigContent)) return;
+
+        var targetInstanceId = Tabs.Any(t => t.InstanceId == item.InstanceId)
+            ? MaaProcessorManager.CreateInstanceId()
+            : item.InstanceId;
+
+        var targetPath = Path.Combine(InstanceConfiguration.InstancesDir, $"{targetInstanceId}.json");
+        Directory.CreateDirectory(InstanceConfiguration.InstancesDir);
+        File.WriteAllText(targetPath, item.ConfigContent);
+
+        var processor = MaaProcessorManager.Instance.CreateInstance(targetInstanceId, false);
+        if (!string.IsNullOrWhiteSpace(item.Name))
+        {
+            MaaProcessorManager.Instance.SetInstanceName(targetInstanceId, item.Name);
+        }
+
+        await Task.Run(() => processor.InitializeData());
+
+        ReloadTabs();
+        var tab = Tabs.FirstOrDefault(t => t.Processor == processor);
+        if (tab != null)
+        {
+            ActiveTab = tab;
+        }
+
+        RecentClosedTabs.Remove(item);
+        RefreshFilteredRecentClosedTabs();
+    }
+
 
     public InstanceTabBarViewModel()
     {
         ReloadTabs();
-        Tabs.CollectionChanged += (_, _) =>
-        {
-            OnPropertyChanged(nameof(IsSingleInstance));
-            OnPropertyChanged(nameof(IsMultiInstance));
-        };
+        LanguageHelper.LanguageChanged += OnLanguageChanged;
         MaaProcessor.Processors.CollectionChanged += (_, _) =>
         {
             DispatcherHelper.PostOnMainThread(ReloadTabs);
         };
     }
 
+    private void OnLanguageChanged(object? sender, EventArgs e)
+    {
+        DispatcherHelper.PostOnMainThread(() =>
+        {
+            OnPropertyChanged(nameof(DropdownSearchWatermark));
+            OnPropertyChanged(nameof(OpenConfigsHeaderText));
+            OnPropertyChanged(nameof(RecentClosedHeaderText));
+            OnPropertyChanged(nameof(NoOpenConfigsText));
+            OnPropertyChanged(nameof(NoRecentClosedText));
+            OnPropertyChanged(nameof(CloseConfigTooltipText));
+
+            foreach (var item in RecentClosedTabs)
+            {
+                item.UpdateLocalization();
+            }
+
+            RefreshFilteredRecentClosedTabs();
+        });
+    }
+
     public void ReloadTabs()
     {
-        var processors = MaaProcessor.Processors.ToList();
-        
-        // Use smart sync instead of clear/add to preserve view state
-        var toRemove = Tabs.Where(t => !processors.Contains(t.Processor)).ToList();
-        foreach (var t in toRemove)
+        _isReloading = true;
+        try
         {
-            Tabs.Remove(t);
-        }
+            var processors = MaaProcessor.Processors.ToList();
 
-        foreach (var processor in processors)
-        {
-            if (Tabs.All(t => t.Processor != processor))
+            // 移除已不存在的
+            var toRemove = Tabs.Where(t => !processors.Contains(t.Processor)).ToList();
+            foreach (var t in toRemove)
+                Tabs.Remove(t);
+
+            // 添加新的
+            foreach (var processor in processors)
             {
-                Tabs.Add(new InstanceTabViewModel(processor));
+                if (Tabs.All(t => t.Processor != processor))
+                    Tabs.Add(new InstanceTabViewModel(processor));
             }
-            else
+
+            // 按 MaaProcessorManager 的 Instances 顺序排序
+            var orderedInstances = MaaProcessorManager.Instance.Instances.ToList();
+            for (var i = 0; i < orderedInstances.Count; i++)
             {
-                var existing = Tabs.First(t => t.Processor == processor);
-                existing.UpdateName();
+                var tab = Tabs.FirstOrDefault(t => t.Processor == orderedInstances[i]);
+                if (tab != null)
+                {
+                    var currentIndex = Tabs.IndexOf(tab);
+                    if (currentIndex != i && i < Tabs.Count)
+                        Tabs.Move(currentIndex, i);
+                }
             }
+
+            RefreshFilteredTabs();
+            RefreshFilteredRecentClosedTabs();
         }
-        
-        var current = MaaProcessorManager.Instance.Current;
-        InstanceTabViewModel? targetTab = null;
-        if (current != null)
+        finally
         {
-            targetTab = Tabs.FirstOrDefault(t => t.InstanceId == current.InstanceId);
+            _isReloading = false;
         }
 
-        var lastActive = GlobalConfiguration.GetValue(ConfigurationKeys.LastActiveInstance, "");
-        if (!string.IsNullOrWhiteSpace(lastActive)
-            && (targetTab == null || !lastActive.Equals(targetTab.InstanceId, System.StringComparison.OrdinalIgnoreCase)))
-        {
-            var lastActiveTab = Tabs.FirstOrDefault(t => t.InstanceId.Equals(lastActive, System.StringComparison.OrdinalIgnoreCase));
-            if (lastActiveTab != null)
-            {
-                targetTab = lastActiveTab;
-            }
-        }
-
-        if (targetTab != null && ActiveTab != targetTab)
-        {
-            ActiveTab = targetTab;
-        }
-        else if (Tabs.Count > 0 && ActiveTab == null)
-        {
-            ActiveTab = Tabs.First();
-        }
-
+        EnsureValidActiveTab();
         OnPropertyChanged(nameof(IsSingleInstance));
         OnPropertyChanged(nameof(IsMultiInstance));
     }
 
+    private void EnsureValidActiveTab()
+    {
+        if (Tabs.Count == 0)
+        {
+            ActiveTab = null;
+            return;
+        }
+
+        var current = MaaProcessorManager.Instance.Current;
+        var preferredTab = current == null
+            ? null
+            : Tabs.FirstOrDefault(t => t.InstanceId == current.InstanceId);
+
+        if (preferredTab != null)
+        {
+            if (!ReferenceEquals(ActiveTab, preferredTab))
+                ActiveTab = preferredTab;
+            return;
+        }
+
+        if (ActiveTab == null || !Tabs.Contains(ActiveTab))
+            ActiveTab = Tabs.First();
+    }
+
+    /// <summary>
+    /// 拖拽排序后保存标签顺序
+    /// </summary>
+    public void SaveTabOrder()
+    {
+        var orderedIds = Tabs.Select(t => t.InstanceId);
+        MaaProcessorManager.Instance.UpdateInstanceOrder(orderedIds);
+    }
+
     partial void OnActiveTabChanged(InstanceTabViewModel? oldValue, InstanceTabViewModel? newValue)
     {
-        if (oldValue != null) oldValue.IsActive = false;
+        var monitorLiveViewOverrideActive =
+            Instances.TryGetResolved<MonitorViewModel>(out var monitorViewModel)
+            && monitorViewModel.IsLiveViewOverrideActive;
+
+        if (oldValue != null)
+        {
+            oldValue.IsActive = false;
+            if (!monitorLiveViewOverrideActive)
+                oldValue.TaskQueueViewModel?.PauseLiveView();
+        }
+
+        if (newValue == null)
+        {
+            if (!_isReloading && Tabs.Count > 0)
+            {
+                DispatcherHelper.PostOnMainThread(() =>
+                {
+                    if (ActiveTab == null && Tabs.Count > 0)
+                        EnsureValidActiveTab();
+                });
+            }
+
+            return;
+        }
+
         if (newValue != null)
         {
             newValue.IsActive = true;
-            SwitchToInstance(newValue.Processor);
+            newValue.TaskQueueViewModel?.ResumeLiveView();
+            // 排序期间 Tabs.Move 可能导致 SelectedItem 变化触发此回调，跳过副作用
+            if (_isReloading) return;
+            RefreshInstancePresets();
+            if (MaaProcessorManager.Instance.Current != newValue.Processor)
+            {
+                SwitchToInstance(newValue.Processor);
+            }
+            else if (OperatingSystem.IsAndroid())
+            {
+                SyncConnectSettingsForCurrentInstance();
+            }
+            else
+            {
+                Instances.ReloadConfigurationForSwitch(false);
+            }
+        }
+    }
+    private void SwitchToInstance(MaaProcessor processor)
+    {
+        using var _ = BeginInstanceLogScope(
+            "SwitchInstance",
+            processor.InstanceId,
+            MaaProcessorManager.Instance.GetInstanceName(processor.InstanceId));
+        // 切换前保存当前实例的任务状态。走统一提交：排除选项行、校验并剔除等于默认的值，
+        // 直接写 TaskItems 会把选项行写成 null，下次读取整队失败。
+        MaaProcessorManager.Instance.Current?.ViewModel?.TrySaveTaskItems();
+
+        if (MaaProcessorManager.Instance.SwitchCurrent(processor.InstanceId))
+        {
+            LoggerHelper.Info("实例切换完成");
+            // ReloadConfigurationForSwitch(false) 会刷新实例级配置（ConnectSettings 等），无需重复调用 SyncConnectSettingsForCurrentInstance
+            Instances.ReloadConfigurationForSwitch(false);
+            DispatcherHelper.PostOnMainThread(() =>
+            {
+                var taskViewModel = ActiveTab?.TaskQueueViewModel;
+                if (taskViewModel == null || !ReferenceEquals(taskViewModel.Processor, processor)) return;
+
+                // 运行中的实例切回前台时，不要重建控制器/资源状态。
+                // 这些初始化链路可能触发 SetTasker，进而打断正在执行的任务。
+                if (processor.IsOccupied)
+                {
+                    return;
+                }
+
+                taskViewModel.InitializeControllerOptions();
+                taskViewModel.UpdateResourcesForController(taskViewModel.CurrentResource);
+            });
         }
     }
 
-    private void SwitchToInstance(MaaProcessor processor)
+    /// <summary>
+    /// 同步更新连接设置 ViewModel，使其反映当前实例的配置。
+    /// 使用 IsSyncing 标志跳过所有副作用（SetTasker、写回配置），仅做纯内存属性赋值。
+    /// </summary>
+    private static void SyncConnectSettingsForCurrentInstance()
     {
-        // 切换前保存当前实例的任务状态
-        var current = MaaProcessorManager.Instance.Current;
-        var vm = current?.ViewModel;
-        if (vm != null)
-        {
-            var instanceConfig = current.InstanceConfiguration;
-            var taskItems = vm.TaskItemViewModels
-                .Where(m => !m.IsResourceOptionItem)
-                .Select(m => m.InterfaceItem)
-                .ToList();
+        if (!Instances.IsResolved<ConnectSettingsUserControlModel>())
+            return;
 
-            var nonNullCount = taskItems.Count(t => t != null);
-            var shouldSave = true;
-            if (nonNullCount == 0 && instanceConfig.ContainsKey(ConfigurationKeys.TaskItems))
-            {
-                var saved = instanceConfig.GetValue(ConfigurationKeys.TaskItems, new List<MaaInterface.MaaInterfaceTask>());
-                if (saved.Count > 0)
+        var connect = Instances.ConnectSettingsUserControlModel;
+        var config = ConfigurationManager.CurrentInstance;
+
+        connect.IsSyncing = true;
+        try
+        {
+            connect.CurrentControllerType = config.GetValue(MFAAvalonia.Configuration.ConfigurationKeys.CurrentController,
+                MaaControllerTypes.Adb, MaaControllerTypes.None,
+                new MFAAvalonia.Helper.Converters.UniversalEnumConverter<MaaControllerTypes>());
+            connect.RememberAdb = config.GetValue(MFAAvalonia.Configuration.ConfigurationKeys.RememberAdb, true);
+            connect.UseFingerprintMatching = config.GetValue(MFAAvalonia.Configuration.ConfigurationKeys.UseFingerprintMatching, true);
+            connect.AdbControlScreenCapType = config.GetValue(MFAAvalonia.Configuration.ConfigurationKeys.AdbControlScreenCapType,
+                MaaFramework.Binding.AdbScreencapMethods.None,
+                new System.Collections.Generic.List<MaaFramework.Binding.AdbScreencapMethods>
                 {
-                    shouldSave = false;
-                }
-            }
-
-            if (shouldSave)
-            {
-                instanceConfig.SetValue(ConfigurationKeys.TaskItems, taskItems);
-            }
+                    MaaFramework.Binding.AdbScreencapMethods.All,
+                    MaaFramework.Binding.AdbScreencapMethods.Default
+                }, new MFAAvalonia.Helper.Converters.UniversalEnumConverter<MaaFramework.Binding.AdbScreencapMethods>());
+            connect.AdbControlInputType = config.GetValue(MFAAvalonia.Configuration.ConfigurationKeys.AdbControlInputType,
+                MaaFramework.Binding.AdbInputMethods.None,
+                new System.Collections.Generic.List<MaaFramework.Binding.AdbInputMethods>
+                {
+                    MaaFramework.Binding.AdbInputMethods.All,
+                    MaaFramework.Binding.AdbInputMethods.Default
+                }, new MFAAvalonia.Helper.Converters.UniversalEnumConverter<MaaFramework.Binding.AdbInputMethods>());
+            connect.Win32ControlScreenCapType = config.GetValue(MFAAvalonia.Configuration.ConfigurationKeys.Win32ControlScreenCapType,
+                MaaFramework.Binding.Win32ScreencapMethods.FramePool, MaaFramework.Binding.Win32ScreencapMethods.None,
+                new MFAAvalonia.Helper.Converters.UniversalEnumConverter<MaaFramework.Binding.Win32ScreencapMethods>());
+            connect.Win32ControlMouseType = config.GetValue(MFAAvalonia.Configuration.ConfigurationKeys.Win32ControlMouseType,
+                MaaFramework.Binding.Win32InputMethod.SendMessage, MaaFramework.Binding.Win32InputMethod.None,
+                new MFAAvalonia.Helper.Converters.UniversalEnumConverter<MaaFramework.Binding.Win32InputMethod>());
+            connect.Win32ControlKeyboardType = config.GetValue(MFAAvalonia.Configuration.ConfigurationKeys.Win32ControlKeyboardType,
+                MaaFramework.Binding.Win32InputMethod.SendMessage, MaaFramework.Binding.Win32InputMethod.None,
+                new MFAAvalonia.Helper.Converters.UniversalEnumConverter<MaaFramework.Binding.Win32InputMethod>());
+            connect.MacOSControlScreenCapType = config.GetValue(MFAAvalonia.Configuration.ConfigurationKeys.MacOSControlScreenCapType,
+                MaaFramework.Binding.MacOSScreencapMethod.ScreenCaptureKit,
+                default(MaaFramework.Binding.MacOSScreencapMethod), new MFAAvalonia.Helper.Converters.UniversalEnumConverter<MaaFramework.Binding.MacOSScreencapMethod>());
+            connect.MacOSControlInputType = config.GetValue(MFAAvalonia.Configuration.ConfigurationKeys.MacOSControlInputType,
+                MaaFramework.Binding.MacOSInputMethod.GlobalEvent,
+                default(MaaFramework.Binding.MacOSInputMethod), new MFAAvalonia.Helper.Converters.UniversalEnumConverter<MaaFramework.Binding.MacOSInputMethod>());
+            connect.GamepadControlScreenCapType = config.GetValue(MFAAvalonia.Configuration.ConfigurationKeys.GamepadControlScreenCapType,
+                MaaFramework.Binding.Win32ScreencapMethods.FramePool, MaaFramework.Binding.Win32ScreencapMethods.None,
+                new MFAAvalonia.Helper.Converters.UniversalEnumConverter<MaaFramework.Binding.Win32ScreencapMethods>());
+            connect.GamepadType = config.GetValue(MFAAvalonia.Configuration.ConfigurationKeys.GamepadType,
+                MaaFramework.Binding.GamepadType.Xbox360, default(MaaFramework.Binding.GamepadType),
+                new MFAAvalonia.Helper.Converters.UniversalEnumConverter<MaaFramework.Binding.GamepadType>());
+            connect.RetryOnDisconnected = config.GetValue(MFAAvalonia.Configuration.ConfigurationKeys.RetryOnDisconnected, false);
+            connect.RetryOnDisconnectedWin32 = config.GetValue(MFAAvalonia.Configuration.ConfigurationKeys.RetryOnDisconnectedWin32, false);
+            connect.AllowAdbRestart = config.GetValue(MFAAvalonia.Configuration.ConfigurationKeys.AllowAdbRestart, true);
+            connect.AllowAdbHardRestart = config.GetValue(MFAAvalonia.Configuration.ConfigurationKeys.AllowAdbHardRestart, true);
+            connect.AutoDetectOnConnectionFailed = config.GetValue(MFAAvalonia.Configuration.ConfigurationKeys.AutoDetectOnConnectionFailed, true);
+            connect.AutoConnectAfterRefresh = config.GetValue(MFAAvalonia.Configuration.ConfigurationKeys.AutoConnectAfterRefresh, true);
         }
-
-        if (current == null || current != processor)
+        finally
         {
-            if (!MaaProcessorManager.Instance.SwitchCurrent(processor.InstanceId))
-            {
-                return;
-            }
+            connect.IsSyncing = false;
         }
+    }
 
-        ConfigurationManager.SetCurrentForInstance(processor.InstanceId);
-        Instances.ReloadConfigurationForSwitch(false);
-        DispatcherHelper.PostOnMainThread(() =>
+    /// <summary>
+    /// 通过实例ID切换到指定多开实例（供全局定时器调用）
+    /// </summary>
+    public void SwitchToInstanceById(string instanceId)
+    {
+        var tab = Tabs.FirstOrDefault(t => t.InstanceId == instanceId);
+        if (tab == null)
         {
-            processor.ViewModel?.ReloadInstanceRuntime(false);
-        });
-        if (Instances.IsResolved<ViewModels.Windows.RootViewModel>())
-        {
-            Instances.RootViewModel.RefreshConfigReadOnly();
+            ReloadTabs();
+            tab = Tabs.FirstOrDefault(t => t.InstanceId == instanceId);
         }
+        if (tab != null) ActiveTab = tab;
+    }
+
+    public void RefreshInstancePresets()
+    {
+        var presets = MaaProcessor.Interface?.Preset;
+        var sourceViewModel = GetNewInstanceSourceViewModel();
+        HasInstancePresets = presets?.Any(preset =>
+            IsPresetApplicableToSource(preset, sourceViewModel)) == true;
+        InstancePresets = presets;
+        RefreshFilteredInstancePresets();
     }
 
     [RelayCommand]
-    private void AddInstance()
+    private async Task AddInstance()
     {
-        var processor = MaaProcessorManager.Instance.CreateInstance(false);
-        processor.InitializeData();
-        
-        var tab = new InstanceTabViewModel(processor);
-        Tabs.Add(tab);
-        ActiveTab = tab;
+        if (HasInstancePresets)
+        {
+            IsAddMenuOpen = true;
+            return;
+        }
+        await AddInstanceCoreAsync(null);
+    }
+
+    [RelayCommand]
+    private async Task AddInstanceWithPreset(MaaInterface.MaaInterfacePreset? preset)
+    {
+        IsAddMenuOpen = false;
+        await AddInstanceCoreAsync(preset);
+    }
+
+    private async Task AddInstanceCoreAsync(MaaInterface.MaaInterfacePreset? preset)
+    {
+        using var _ = BeginInstanceLogScope("AddInstance");
+        // Presets inherit the context used to choose them, never another player's device or code.
+        var manager = MaaProcessorManager.Instance;
+        MaaProcessor processor;
+        if (preset != null && GetNewInstanceSourceViewModel() is { } source)
+        {
+            var id = MaaProcessorManager.CreateInstanceId();
+            new InstanceConfiguration(id).SetValues(new Dictionary<string, object>
+            {
+                [ConfigurationKeys.CurrentController] = source.CurrentController.ToString(),
+                [ConfigurationKeys.CurrentControllerName] = source.GetCurrentControllerName() ?? "",
+                [ConfigurationKeys.Resource] = source.CurrentResource
+            });
+            processor = manager.CreateInstance(id, false);
+        }
+        else
+        {
+            processor = manager.CreateInstance(false);
+        }
+
+        LoggerHelper.UserAction(
+            "新增实例",
+            preset == null
+                ? $"new={MaaProcessorManager.Instance.GetInstanceName(processor.InstanceId)} ({processor.InstanceId})"
+                : $"new={MaaProcessorManager.Instance.GetInstanceName(processor.InstanceId)} ({processor.InstanceId}), preset={preset.DisplayName ?? preset.Name}",
+            operation: "AddInstance",
+            instanceId: processor.InstanceId,
+            instanceName: MaaProcessorManager.Instance.GetInstanceName(processor.InstanceId));
+
+        await Task.Run(() => processor.InitializeData());
+
+        // 如果指定了预设，应用到新实例的 ViewModel，并使用预设的显示名称
+        if (preset != null)
+        {
+            processor.ViewModel?.ApplyPresetCommand.Execute(preset);
+            var presetDisplayName = preset.DisplayName;
+            if (string.IsNullOrWhiteSpace(presetDisplayName) || presetDisplayName.StartsWith("$", StringComparison.Ordinal))
+            {
+                presetDisplayName = LanguageHelper.GetLocalizedDisplayName(
+                    preset.Label,
+                    !string.IsNullOrWhiteSpace(preset.DisplayName) ? preset.DisplayName : preset.Name);
+            }
+
+            if (!string.IsNullOrWhiteSpace(presetDisplayName))
+            {
+                MaaProcessorManager.Instance.SetInstanceName(processor.InstanceId, presetDisplayName);
+            }
+        }
+
+        var tab = Tabs.FirstOrDefault(t => t.Processor == processor);
+        if (tab != null)
+        {
+            if (preset != null)
+                tab.UpdateName();
+            ActiveTab = tab;
+        }
     }
 
     [RelayCommand]
     private async Task CloseInstance(InstanceTabViewModel? tab)
     {
         if (tab == null) return;
-        
-        if (Tabs.Count <= 1)
-        {
-            ToastHelper.Info("不能关闭最后一个实例");
+        using var _ = BeginInstanceLogScope("CloseInstance", tab.InstanceId, tab.Name);
+
+        if (!_closingInstanceIds.Add(tab.InstanceId))
             return;
-        }
 
-        if (tab.IsRunning)
+        try
         {
-             var result = await SukiUI.MessageBox.SukiMessageBox.ShowDialog(new SukiMessageBoxHost
-             {
-                 Content = "实例正在运行，确定要停止并关闭吗？",
-                 ActionButtonsPreset = SukiUI.MessageBox.SukiMessageBoxButtons.YesNo,
-                 IconPreset = SukiUI.MessageBox.SukiMessageBoxIcons.Warning
-             }, new SukiUI.MessageBox.SukiMessageBoxOptions { Title = "关闭实例" });
-
-             if (!result.Equals(SukiMessageBoxResult.Yes)) return;
-
-             tab.Processor.Stop(MFATask.MFATaskStatus.STOPPED);
-        }
-
-        if (MaaProcessorManager.Instance.RemoveInstance(tab.InstanceId))
-        {
-            Tabs.Remove(tab);
-            if (ActiveTab == tab || ActiveTab == null)
+            if (Tabs.Count <= 1 || !Tabs.Contains(tab))
             {
-                ActiveTab = Tabs.FirstOrDefault();
+                if (Tabs.Count <= 1)
+                {
+                    ToastHelper.Info(LangKeys.InstanceCannotCloseLast.ToLocalization());
+                    LoggerHelper.Warning("关闭实例被拒绝，因为这是最后一个实例");
+                }
+                return;
+            }
+
+            if (tab.Processor.IsRecording || tab.Processor.IsChangingProfile)
+            {
+                ToastHelper.Warn("请先结束录制或等待配置切换完成");
+                return;
+            }
+            if (tab.Processor.IsTaskRunActive)
+            {
+                var result = await SukiMessageBox.ShowDialog(new SukiMessageBoxHost
+                {
+                    Content = LangKeys.InstanceRunningCloseConfirm.ToLocalization(),
+                    ActionButtonsPreset = SukiMessageBoxButtons.YesNo,
+                    IconPreset = SukiMessageBoxIcons.Warning
+                }, new SukiMessageBoxOptions
+                {
+                    Title = LangKeys.InstanceCloseTitle.ToLocalization()
+                });
+
+                if (!result.Equals(SukiMessageBoxResult.Yes)) return;
+
+                // Another close/reload can complete while the confirmation is open.
+                if (!Tabs.Contains(tab) || Tabs.Count <= 1)
+                    return;
+
+                if (!await tab.Processor.StopAndWaitAsync()) return;
+            }
+
+            if (tab.Processor.IsOccupied) return;
+
+            // 保留命名配置定时的所属实例；普通上游定时仍按原规则重新分配。
+            ReassignTimersFromInstance(tab.InstanceId, tab.Name);
+
+            var configPath = tab.Processor.InstanceConfiguration.GetConfigFilePath();
+            var configContent = File.Exists(configPath) ? File.ReadAllText(configPath) : string.Empty;
+            var recentClosedItem = RecentClosedInstanceItem.FromTab(tab, configContent);
+
+            if (MaaProcessorManager.Instance.RemoveInstance(tab.InstanceId))
+            {
+                LoggerHelper.UserAction(
+                    "关闭实例",
+                    $"closed={tab.Name} ({tab.InstanceId})",
+                    operation: "CloseInstance",
+                    instanceId: tab.InstanceId,
+                    instanceName: tab.Name);
+                var previousRecentItem = RecentClosedTabs.FirstOrDefault(item => item.InstanceId == tab.InstanceId);
+                if (previousRecentItem != null)
+                    RecentClosedTabs.Remove(previousRecentItem);
+                RecentClosedTabs.Insert(0, recentClosedItem);
+                while (RecentClosedTabs.Count > 12)
+                {
+                    RecentClosedTabs.RemoveAt(RecentClosedTabs.Count - 1);
+                }
+
+                Tabs.Remove(tab);
+                RefreshFilteredTabs();
+                RefreshFilteredRecentClosedTabs();
+                EnsureValidActiveTab();
+                OnPropertyChanged(nameof(IsSingleInstance));
+                OnPropertyChanged(nameof(IsMultiInstance));
             }
         }
+        finally
+        {
+            _closingInstanceIds.Remove(tab.InstanceId);
+        }
     }
-    
+
+    /// <summary>
+    /// 将使用指定实例的定时任务重新分配到当前活跃实例
+    /// </summary>
+    private void ReassignTimersFromInstance(string instanceId, string instanceName)
+    {
+        var timerModel = TimerModel.Instance;
+        var reassigned = false;
+
+        foreach (var timer in timerModel.Timers)
+        {
+            if (timer.TimerConfig == instanceId && !timer.IsProfileRule)
+            {
+                // 分配到第一个非被删除的实例
+                var fallback = Tabs.FirstOrDefault(t => t.InstanceId != instanceId);
+                if (fallback != null)
+                {
+                    timer.TimerConfig = fallback.InstanceId;
+                    reassigned = true;
+                }
+            }
+        }
+
+        if (reassigned)
+        {
+            ToastHelper.Info(LangKeys.Tip.ToLocalization(), LangKeys.InstanceTimerReassigned.ToLocalizationFormatted(false, instanceName));
+            timerModel.RefreshInstanceList();
+        }
+    }
+
     [RelayCommand]
     private void RenameInstance(InstanceTabViewModel? tab)
     {
-        if(tab == null) return;
-        
+        if (tab == null) return;
+
         Instances.DialogManager.CreateDialog()
             .WithTitle(LangKeys.TaskRename.ToLocalization())
             .WithViewModel(dialog => new RenameInstanceDialogViewModel(dialog, tab))
             .TryShow();
     }
+}
 
-    [RelayCommand]
-    private void DuplicateInstance(InstanceTabViewModel? tab)
+public sealed partial class RecentClosedInstanceItem : ViewModelBase
+{
+    public string InstanceId { get; init; } = string.Empty;
+    public string Name { get; init; } = string.Empty;
+    [ObservableProperty] private string _metaText = string.Empty;
+    [ObservableProperty] private string _timeText = string.Empty;
+    public string TaskCountText { get; init; } = string.Empty;
+    public string ConfigContent { get; init; } = string.Empty;
+
+    public void UpdateLocalization()
     {
-        if (tab == null) return;
-
-        tab.TaskQueueViewModel.DuplicateInstanceCommand.Execute(null);
+        TimeText = "InstanceDropdownJustNow".ToLocalization();
     }
 
-    [RelayCommand]
-    private void ExportInstanceProfile(InstanceTabViewModel? tab)
+    public static RecentClosedInstanceItem FromTab(InstanceTabViewModel tab, string? configContent)
     {
-        if (tab == null) return;
+        var metaParts = new[]
+            {
+                tab.ControllerBadgeText,
+                tab.ResourceBadgeText
+            }
+            .Where(static part => !string.IsNullOrWhiteSpace(part) && part != "-");
 
-        tab.TaskQueueViewModel.ExportInstanceProfileCommand.Execute(null);
-    }
-
-    [RelayCommand]
-    private void ImportInstanceProfile(InstanceTabViewModel? tab)
-    {
-        if (tab == null) return;
-
-        tab.TaskQueueViewModel.ImportInstanceProfileCommand.Execute(null);
+        return new RecentClosedInstanceItem
+        {
+            InstanceId = tab.InstanceId,
+            Name = tab.Name,
+            MetaText = string.Join(" · ", metaParts),
+            TimeText = "InstanceDropdownJustNow".ToLocalization(),
+            TaskCountText = tab.TaskCountText,
+            ConfigContent = configContent ?? string.Empty
+        };
     }
 }

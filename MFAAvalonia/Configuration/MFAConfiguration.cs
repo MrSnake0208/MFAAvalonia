@@ -1,5 +1,4 @@
 ﻿using CommunityToolkit.Mvvm.ComponentModel;
-using CommunityToolkit.Mvvm.Input;
 using MFAAvalonia.Helper;
 using MFAAvalonia.Helper.Converters;
 using Newtonsoft.Json;
@@ -8,7 +7,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
-using System.Linq;
 
 namespace MFAAvalonia.Configuration;
 
@@ -20,66 +18,79 @@ public partial class MFAConfiguration(string name, string fileName, Dictionary<s
 
     [ObservableProperty] private Dictionary<string, object> _config = config;
 
+    public bool IsLoadedSuccessfully { get; internal set; } = true;
 
-    [RelayCommand]
-    private void DeleteConfiguration()
+    public bool TryCommitBackground(BackgroundDefaults.Change change)
     {
-        if (ConfigurationManager.Configs.All(c => c.Name != Name))
+        if (!IsLoadedSuccessfully)
         {
-            LoggerHelper.Error($"配置 {Name} 不存在");
-            return;
+            LoggerHelper.Warning("用户配置解析失败，未保存背景修改。");
+            return false;
         }
-
-        if (ConfigurationManager.ConfigName == Name)
+        if (!BackgroundConfigurationWriter.TryWrite(GetConfigFilePath(), change.Values, change.IsMigration,
+                out var error, new MaaInterfaceSelectAdvancedConverter(false), new MaaInterfaceSelectOptionConverter(false)))
         {
-            LoggerHelper.Error($"不能删除当前使用的配置 {Name}");
-            return;
+            LoggerHelper.Error($"背景配置保存失败，保留原设置：{error}");
+            return false;
         }
-
-        if (ConfigurationManager.IsConfigInUse(Name))
-        {
-            LoggerHelper.Error($"配置 {Name} 正被实例使用，无法删除");
-            return;
-        }
-
-        ConfigurationManager.Configs.Remove(this);
-        File.Delete(GetConfigFilePath());
+        Config = change.Values;
+        if (change.IsMigration)
+            LoggerHelper.Info($"背景默认值迁移已保存：删除字段=[{string.Join(", ", change.RemovedKeys)}]");
+        return true;
     }
+
+
+    internal Dictionary<string, object> GetEffectiveValues(InstanceConfiguration? owner)
+    {
+        var values = new Dictionary<string, object>(Config);
+        if (owner == null) return values;
+        if (owner.TryGetLocalPreference(BackgroundDefaults.MigrationKey, out _))
+            foreach (var key in BackgroundDefaults.Keys) values.Remove(key);
+        owner.CopyLocalPreferencesTo(values);
+        return values;
+    }
+
+    internal bool TryGetEffectiveValue(string key, out object data)
+    {
+        if (ReferenceEquals(this, ConfigurationManager.Current) && ConfigurationKeys.IsDesktopProfilePreference(key)
+            && ConfigurationManager.SelectedDesktopProfile is { } owner)
+        {
+            if (owner.TryGetLocalPreference(key, out data)) return true;
+            if (BackgroundDefaults.IsBackgroundKey(key) && owner.TryGetLocalPreference(BackgroundDefaults.MigrationKey, out _))
+                return false;
+        }
+        return Config.TryGetValue(key, out data!);
+    }
+
+    internal bool TryCommitSelectedBackground(BackgroundDefaults.Change change) =>
+        ConfigurationManager.SelectedDesktopProfile is { } owner
+            ? owner.TryCommitProfileBackground(change)
+            : TryCommitBackground(change);
 
     private string GetConfigFilePath() =>
         Path.Combine(
-            AppContext.BaseDirectory, "config",
+            AppPaths.ConfigDirectory,
             $"{FileName}.json");
 
     public void SetValue(string key, object? value)
     {
         if (Config == null || value == null) return;
+        if (ReferenceEquals(this, ConfigurationManager.Current) && ConfigurationKeys.IsDesktopProfilePreference(key))
+        {
+            if (ConfigurationManager.IsApplyingProfilePreferences) return;
+            if (ConfigurationManager.SelectedDesktopProfile is { } owner)
+            {
+                owner.SetValue(key, value);
+                return;
+            }
+        }
         // 移除配置切换时阻止 TaskItems 保存的逻辑
         // 这会导致任务配置无法正确更新到新配置中
         Config[key] = value;
         JsonHelper.SaveConfig(FileName, Config, new MaaInterfaceSelectAdvancedConverter(false), new MaaInterfaceSelectOptionConverter(false));
     }
 
-    public int RemoveKeysByPrefix(string prefix, StringComparison comparison = StringComparison.Ordinal)
-    {
-        if (Config == null || string.IsNullOrEmpty(prefix)) return 0;
-
-        var keysToRemove = Config.Keys
-            .Where(k => k.StartsWith(prefix, comparison))
-            .ToList();
-
-        if (keysToRemove.Count == 0) return 0;
-
-        foreach (var key in keysToRemove)
-        {
-            Config.Remove(key);
-        }
-
-        JsonHelper.SaveConfig(FileName, Config, new MaaInterfaceSelectAdvancedConverter(false), new MaaInterfaceSelectOptionConverter(false));
-        return keysToRemove.Count;
-    }
-
-    public bool ContainsKey(string key) => Config.ContainsKey(key);
+    public bool ContainsKey(string key) => TryGetEffectiveValue(key, out _);
     public T GetValue<T>(string key, T defaultValue, List<T> whitelist)
     {
         var value = GetValue(key, defaultValue);
@@ -88,7 +99,7 @@ public partial class MFAConfiguration(string name, string fileName, Dictionary<s
     
     public T GetValue<T>(string key, T defaultValue)
     {
-        if (Config.TryGetValue(key, out var data))
+        if (TryGetEffectiveValue(key, out var data))
         {
             try
             {
@@ -125,7 +136,7 @@ public partial class MFAConfiguration(string name, string fileName, Dictionary<s
     public T GetValue<T>(string key, T defaultValue, Dictionary<object, T> options)
     {
 
-        if (Config.TryGetValue(key, out var data))
+        if (TryGetEffectiveValue(key, out var data))
         {
             if (options != null && options.TryGetValue(data, out var result))
             {
@@ -167,7 +178,7 @@ public partial class MFAConfiguration(string name, string fileName, Dictionary<s
     public T GetValue<T>(string key, T defaultValue, T? noValue = default, params JsonConverter[] valueConverters)
     {
 
-        if (Config.TryGetValue(key, out var data))
+        if (TryGetEffectiveValue(key, out var data))
         {
             try
             {
@@ -192,7 +203,7 @@ public partial class MFAConfiguration(string name, string fileName, Dictionary<s
     public T GetValue<T>(string key, T defaultValue, List<T>? noValue = null, params JsonConverter[] valueConverters)
     {
 
-        if (Config.TryGetValue(key, out var data))
+        if (TryGetEffectiveValue(key, out var data))
         {
             try
             {
@@ -216,7 +227,7 @@ public partial class MFAConfiguration(string name, string fileName, Dictionary<s
     }
     public bool TryGetValue<T>(string key, out T output, params JsonConverter[] valueConverters)
     {
-        if (Config.TryGetValue(key, out var data))
+        if (TryGetEffectiveValue(key, out var data))
         {
             try
             {
@@ -236,7 +247,9 @@ public partial class MFAConfiguration(string name, string fileName, Dictionary<s
         output = default;
         return false;
     }
-    public string GetDecrypt(string key, string defaultValue = "") => SimpleEncryptionHelper.Decrypt(GetValue(key, defaultValue));
+    public string GetDecrypt(string key, string defaultValue = "") => ContainsKey(key)
+        ? SimpleEncryptionHelper.Decrypt(GetValue(key, string.Empty))
+        : defaultValue;
     public void SetEncrypted(string key, string value) =>
         SetValue(key, SimpleEncryptionHelper.Encrypt(value));
 
@@ -255,9 +268,10 @@ public partial class MFAConfiguration(string name, string fileName, Dictionary<s
         return this;
     }
 
-    public MFAConfiguration SetConfig(Dictionary<string, object> config)
+    public MFAConfiguration SetConfig(Dictionary<string, object> config, bool loadedSuccessfully = true)
     {
         Config = config;
+        IsLoadedSuccessfully = loadedSuccessfully;
         return this;
     }
 }

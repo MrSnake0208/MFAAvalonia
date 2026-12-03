@@ -1,0 +1,34 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="MFAAvalonia.Desktop.UpgradeAssistantWindow"
+        Title="MaaYuan 升级助手" Width="600" MinWidth="480" Height="404" MinHeight="370"
+        WindowStartupLocation="CenterScreen"
+        Icon="avares://MFAAvalonia.Core/Assets/logo.ico">
+    <Grid RowDefinitions="Auto,*,Auto" Margin="28,24" RowSpacing="20">
+        <StackPanel Spacing="8">
+            <TextBlock Text="升级旧版 MaaYuan" FontSize="24" FontWeight="SemiBold" />
+            <TextBlock Text="退出旧版后，选择旧程序所在的文件夹。升级会保留配置、作业和录制，并备份完整旧版。"
+                       TextWrapping="Wrap" />
+        </StackPanel>
+
+        <Grid Grid.Row="1" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="10">
+            <TextBlock Text="旧安装目录" FontWeight="SemiBold" />
+            <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                <TextBox x:Name="SelectedPath" IsReadOnly="True" Watermark="尚未选择文件夹"
+                         AutomationProperties.Name="旧安装目录" />
+                <Button x:Name="ChooseFolder" Grid.Column="1" Content="选择文件夹…" Click="ChooseFolder_Click" />
+            </Grid>
+            <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                <SelectableTextBlock x:Name="Status" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+            </ScrollViewer>
+            <ProgressBar x:Name="Progress" Grid.Row="3" IsIndeterminate="True" IsVisible="False"
+                         AutomationProperties.Name="升级进行中，请保持窗口开启" />
+        </Grid>
+
+        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+            <Button x:Name="OpenRecord" Content="打开记录位置" IsVisible="False" Click="OpenRecord_Click" />
+            <Button x:Name="StartUpgrade" Classes="accent" Content="开始升级" IsEnabled="False"
+                    Click="StartUpgrade_Click" />
+        </StackPanel>
+    </Grid>
+</Window>

@@ -325,6 +325,12 @@ public partial class SukiTheme : Styles
             "en-US", new en_us()
         },
         {
+            "ja-JP", new ja_jp()
+        },
+        {
+            "ko-KR", new ko_kr()
+        },
+        {
             "zh-CN", new zh_hans()
         },
         {

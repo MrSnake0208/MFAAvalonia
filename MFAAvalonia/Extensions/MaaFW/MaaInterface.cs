@@ -61,7 +61,13 @@ public partial class MaaInterface
         public void InitializeDisplayName()
         {
             UpdateDisplayName();
+            LanguageHelper.LanguageChanged -= OnLanguageChanged;
             LanguageHelper.LanguageChanged += OnLanguageChanged;
+        }
+
+        public void UnsubscribeLanguage()
+        {
+            LanguageHelper.LanguageChanged -= OnLanguageChanged;
         }
 
         private void OnLanguageChanged(object? sender, LanguageHelper.LanguageEventArgs e)
@@ -72,8 +78,17 @@ public partial class MaaInterface
         private void UpdateDisplayName()
         {
             DisplayName = LanguageHelper.GetLocalizedDisplayName(Label, Name ?? string.Empty);
-            DisplayDescription = LanguageHelper.GetLocalizedString(Description.ResolveContentAsync().Result);
-            HasDescription = !string.IsNullOrWhiteSpace(DisplayDescription);
+            try
+            {
+                DisplayDescription = LanguageHelper.GetLocalizedString(Description.ResolveContentAsync().Result);
+                HasDescription = !string.IsNullOrWhiteSpace(DisplayDescription);
+            }
+            catch (Exception ex)
+            {
+                LoggerHelper.Warning($"Failed to resolve option case description for '{Name}': {ex.Message}");
+                DisplayDescription = string.Empty;
+                HasDescription = false;
+            }
             UpdateIcon();
         }
 
@@ -123,7 +138,28 @@ public partial class MaaInterface
 
         /// <summary>输入字段的默认值</summary>
         [JsonProperty("default")]
-        public string? Default { get; set; }
+        public string? Default { get => IsPassword ? null : field; set; }
+
+        /// <summary>编辑控件类型：text、file、directory，与 pipeline_type 独立。</summary>
+        [JsonProperty("input_type")]
+        public string? InputType { get; set; }
+
+        /// <summary>兼容 inputs[].type 写法；input_type 优先。</summary>
+        [JsonProperty("type")]
+        public string? Type { get; set; }
+
+        [JsonProperty("password")]
+        public bool Password { get; set; }
+
+        [JsonIgnore]
+        public bool IsPassword => Secret || Password || string.Equals(Type, "password", StringComparison.OrdinalIgnoreCase);
+
+        [JsonIgnore]
+        public string EditorType => (InputType ?? Type ?? "text").ToLowerInvariant();
+
+        [JsonIgnore]
+        public bool UseBooleanSwitch => !IsPassword && InputType == null && Type == null
+            && string.Equals(PipelineType, "bool", StringComparison.OrdinalIgnoreCase);
 
         /// <summary>是否默认掩码显示输入内容</summary>
         [JsonProperty("secret", DefaultValueHandling = DefaultValueHandling.Ignore)]
@@ -149,15 +185,41 @@ public partial class MaaInterface
     /// <summary>
     /// Option 配置项定义
     /// </summary>
+    public class MaaInterfaceOptionHotkey
+    {
+        [JsonProperty("name")] public string? Name { get; set; }
+        [JsonProperty("label")] public string? Label { get; set; }
+        [JsonProperty("description")] public string? Description { get; set; }
+        [JsonProperty("default")] public string? Default { get; set; }
+    }
+
     public partial class MaaInterfaceOption : ObservableObject
     {
         /// <summary>配置项唯一名称标识符</summary>
         [JsonIgnore]
         public string? Name { get; set; } = string.Empty;
 
-        /// <summary>配置项类型: "select"(默认), "input", "switch"</summary>
+        /// <summary>配置项类型: "select"(默认), "input", "switch", "checkbox"</summary>
         [JsonProperty("type")]
         public string? Type { get; set; }
+
+        /// <summary>
+        /// 可选。指定该配置项适用的控制器类型列表。
+        /// 数组元素应与 controller 配置中的 name 字段对应。
+        /// 若不指定，则表示该配置项在所有控制器类型中都可用。
+        /// </summary>
+        [JsonProperty("controller")]
+        [JsonConverter(typeof(GenericSingleOrListConverter<string>))]
+        public List<string>? Controller { get; set; }
+
+        /// <summary>
+        /// 可选。指定该配置项适用的资源包列表。
+        /// 数组元素应与 resource 配置中的 name 字段对应。
+        /// 若不指定，则表示该配置项在所有资源包中都可用。
+        /// </summary>
+        [JsonProperty("resource")]
+        [JsonConverter(typeof(GenericSingleOrListConverter<string>))]
+        public List<string>? Resource { get; set; }
 
         /// <summary>配置项显示标签，支持国际化（以$开头）</summary>
         [JsonProperty("label")]
@@ -171,7 +233,7 @@ public partial class MaaInterface
         [JsonProperty("icon")]
         public string? Icon { get; set; }
 
-        /// <summary>可选项列表（用于 select/switch 类型）</summary>
+        /// <summary>可选项列表（用于 select/switch/checkbox 类型）</summary>
         [JsonProperty("cases")]
         public List<MaaInterfaceOptionCase>? Cases { get; set; }
 
@@ -179,13 +241,25 @@ public partial class MaaInterface
         [JsonProperty("inputs")]
         public List<MaaInterfaceOptionInput>? Inputs { get; set; }
 
+        [JsonProperty("hotkeys")]
+        public List<MaaInterfaceOptionHotkey>? Hotkeys { get; set; }
+
         /// <summary>input 类型的管道覆盖配置（支持 {名称} 变量替换）</summary>
         [JsonProperty("pipeline_override")]
         public Dictionary<string, Dictionary<string, JToken>>? PipelineOverride { get; set; }
 
-        /// <summary>默认选项名称（仅 select 类型使用）</summary>
+        /// <summary>
+        /// 默认选项名称。
+        /// select/switch 类型为单个字符串；checkbox 类型为字符串数组。
+        /// 使用 GenericSingleOrListConverter 统一反序列化为 List&lt;string&gt;。
+        /// </summary>
         [JsonProperty("default_case")]
-        public string? DefaultCase { get; set; }
+        [JsonConverter(typeof(GenericSingleOrListConverter<string>))]
+        public List<string>? DefaultCases { get; set; }
+
+        /// <summary>获取 select/switch 类型的默认 case 名称（取 DefaultCases 第一项）</summary>
+        [JsonIgnore]
+        public string? DefaultCase => DefaultCases?.FirstOrDefault();
 
         /// <summary>文档说明（旧版兼容）</summary>
         [JsonProperty("doc")]
@@ -211,6 +285,13 @@ public partial class MaaInterface
         /// <summary>是否为 switch 类型</summary>
         [JsonIgnore]
         public bool IsSwitch => OptionType == "switch";
+
+        /// <summary>是否为 checkbox 多选类型</summary>
+        [JsonIgnore]
+        public bool IsCheckbox => OptionType == "checkbox";
+
+        [JsonIgnore]
+        public bool IsHotkey => OptionType == "hotkey";
 
         /// <summary>解析后的图标路径（用于 UI 绑定）</summary>
         [ObservableProperty] [JsonIgnore] private string? _resolvedIcon;
@@ -254,7 +335,19 @@ public partial class MaaInterface
         /// <returns>处理后的 JSON 字符串</returns>
         public string GenerateProcessedPipeline(Dictionary<string, string> inputValues)
         {
-            if (PipelineOverride == null || !IsInput) return "{}";
+            if (PipelineOverride == null || (!IsInput && !IsHotkey)) return "{}";
+
+            if (IsHotkey)
+            {
+                var converted = new Dictionary<string, string>();
+                foreach (var hotkey in Hotkeys ?? [])
+                {
+                    if (string.IsNullOrEmpty(hotkey.Name)) continue;
+                    var gesture = inputValues.GetValueOrDefault(hotkey.Name) ?? hotkey.Default ?? string.Empty;
+                    AddHotkeyValues(converted, hotkey.Name, gesture);
+                }
+                inputValues = converted;
+            }
 
             // 深拷贝原始数据
             var cloned = JsonConvert.DeserializeObject<Dictionary<string, Dictionary<string, JToken>>>(
@@ -288,6 +381,18 @@ public partial class MaaInterface
         private Dictionary<string, Type> GetTypeMap()
         {
             var typeMap = new Dictionary<string, Type>();
+            if (IsHotkey)
+            {
+                foreach (var hotkey in Hotkeys ?? [])
+                {
+                    if (string.IsNullOrEmpty(hotkey.Name)) continue;
+                    typeMap[hotkey.Name] = typeof(long);
+                    typeMap[$"{hotkey.Name}.primary"] = typeof(long);
+                    typeMap[$"{hotkey.Name}.modifier1"] = typeof(long);
+                    typeMap[$"{hotkey.Name}.modifier2"] = typeof(long);
+                }
+                return typeMap;
+            }
             if (Inputs == null) return typeMap;
 
             foreach (var input in Inputs)
@@ -310,6 +415,13 @@ public partial class MaaInterface
         private Dictionary<string, string> GetDefaultValues()
         {
             var defaults = new Dictionary<string, string>();
+            if (IsHotkey)
+            {
+                foreach (var hotkey in Hotkeys ?? [])
+                    if (!string.IsNullOrEmpty(hotkey.Name) && !string.IsNullOrEmpty(hotkey.Default))
+                        AddHotkeyValues(defaults, hotkey.Name, hotkey.Default);
+                return defaults;
+            }
             if (Inputs == null) return defaults;
 
             foreach (var input in Inputs)
@@ -320,6 +432,35 @@ public partial class MaaInterface
                 }
             }
             return defaults;
+        }
+
+        public static void AddHotkeyValues(Dictionary<string, string> values, string name, string gesture)
+        {
+            var keys = gesture.Split('+', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            var primary = keys.LastOrDefault() ?? string.Empty;
+            var modifiers = keys.Take(Math.Max(0, keys.Length - 1)).ToList();
+            values[name] = HotkeyToVirtualKey(primary).ToString();
+            values[$"{name}.primary"] = values[name];
+            values[$"{name}.modifier1"] = modifiers.Count > 0 ? HotkeyToVirtualKey(modifiers[0]).ToString() : "0";
+            values[$"{name}.modifier2"] = modifiers.Count > 1 ? HotkeyToVirtualKey(modifiers[1]).ToString() : "0";
+        }
+
+        private static int HotkeyToVirtualKey(string key)
+        {
+            if (key.Length == 1)
+            {
+                var ch = char.ToUpperInvariant(key[0]);
+                if (char.IsLetterOrDigit(ch)) return ch;
+            }
+            if (key.StartsWith('F') && int.TryParse(key[1..], out var f) && f is >= 1 and <= 24) return 0x6F + f;
+            return key.ToUpperInvariant() switch
+            {
+                "CTRL" or "CONTROL" => 0x11, "SHIFT" => 0x10, "ALT" => 0x12,
+                "ENTER" => 0x0D, "ESC" or "ESCAPE" => 0x1B, "SPACE" => 0x20,
+                "TAB" => 0x09, "BACKSPACE" => 0x08, "DELETE" => 0x2E,
+                "UP" => 0x26, "DOWN" => 0x28, "LEFT" => 0x25, "RIGHT" => 0x27,
+                _ => 0
+            };
         }
 
         /// <summary>
@@ -396,7 +537,8 @@ public partial class MaaInterface
                 }
                 catch (Exception ex)
                 {
-                    LoggerHelper.Error($"Option 类型转换失败: {ex.Message}");
+                    // Conversion exceptions can contain the user's password.
+                    LoggerHelper.Error($"Option 类型转换失败: {ex.GetType().Name}");
                 }
             }
 
@@ -444,7 +586,8 @@ public partial class MaaInterface
             var input = Inputs?.FirstOrDefault(i => i.Name == inputName);
             if (input == null) return (true, null);
 
-            if (string.IsNullOrEmpty(input.Verify)) return (true, null);
+            if (string.IsNullOrEmpty(input.Verify))
+                return (true, null);
 
             try
             {
@@ -463,6 +606,25 @@ public partial class MaaInterface
             return (true, null);
         }
 
+        /// <summary>
+        /// 验证所有输入字段；没有用户值的字段按当前默认值验证
+        /// </summary>
+        public (bool IsValid, string? ErrorMessage) ValidateAllInputs(Dictionary<string, string?>? data)
+        {
+            if (!IsInput || Inputs == null) return (true, null);
+
+            foreach (var input in Inputs)
+            {
+                if (string.IsNullOrEmpty(input.Name)) continue;
+                var value = data != null && data.TryGetValue(input.Name, out var v) && v != null
+                    ? v
+                    : input.Default ?? string.Empty;
+                var result = ValidateInput(input.Name, value);
+                if (!result.IsValid) return result;
+            }
+            return (true, null);
+        }
+
         public void Merge(MaaInterfaceOption other)
         {
              if (other == null) return;
@@ -471,8 +633,11 @@ public partial class MaaInterface
              if (!string.IsNullOrEmpty(other.Icon)) Icon = other.Icon;
              if (other.Cases != null) Cases = other.Cases;
              if (other.Inputs != null) Inputs = other.Inputs;
+             if (other.Hotkeys != null) Hotkeys = other.Hotkeys;
              if (other.PipelineOverride != null) PipelineOverride = other.PipelineOverride;
-             if (!string.IsNullOrEmpty(other.DefaultCase)) DefaultCase = other.DefaultCase;
+             if (other.DefaultCases != null && other.DefaultCases.Count > 0) DefaultCases = other.DefaultCases;
+             if (other.Controller != null) Controller = other.Controller;
+             if (other.Resource != null) Resource = other.Resource;
         }
     }
 
@@ -497,15 +662,132 @@ public partial class MaaInterface
         public string? Name { get; set; }
 
         /// <summary>用于 select/switch 类型的选项索引</summary>
-        [JsonProperty("index")]
-        public int? Index { get; set; }
+        [JsonIgnore]
+        public int? Index
+        {
+            get => _index;
+            set
+            {
+                _index = value;
+                _invalidIndex = null;
+            }
+        }
+
+        private int? _index;
+        private JToken? _invalidIndex;
+
+        // Keep malformed legacy values recoverable instead of failing the entire task list.
+        // Value fields left null follow the current resource default and are not written out.
+        [JsonProperty("index", NullValueHandling = NullValueHandling.Ignore)]
+        private JToken? PersistedIndex
+        {
+            get => _invalidIndex?.DeepClone() ?? (_index.HasValue ? new JValue(_index.Value) : null);
+            set
+            {
+                _index = null;
+                _invalidIndex = null;
+                if (value == null || value.Type == JTokenType.Null) return;
+                if (value.Type == JTokenType.Integer && int.TryParse(value.ToString(), out var index))
+                    _index = index;
+                else
+                    _invalidIndex = value.DeepClone();
+            }
+        }
+
+        /// <summary>Client configuration identity; never emitted by the PI string-list converter.</summary>
+        [JsonProperty("selected_case", NullValueHandling = NullValueHandling.Ignore)]
+        public string? SelectedCase { get; set; }
+
+        [JsonIgnore]
+        public bool HasInvalidIndex => _invalidIndex != null;
+
+        [JsonIgnore]
+        public string? SelectionError { get; set; } // Localization key; resolved by the displaying control.
+
+        public void CopySelectionFrom(MaaInterfaceSelectOption source)
+        {
+            _index = source._index;
+            _invalidIndex = source._invalidIndex?.DeepClone();
+            SelectedCase = source.SelectedCase;
+            SelectionError = source.SelectionError;
+        }
+
+        /// <summary>用于 checkbox 类型的多选 case 名称列表；null 跟随当前默认，[] 表示全不选</summary>
+        [JsonProperty("selected_cases", NullValueHandling = NullValueHandling.Ignore)]
+        [JsonConverter(typeof(GenericSingleOrListConverter<string>))]
+        public List<string>? SelectedCases { get; set; }
 
         /// <summary>用于 input 类型的字段数据（key: 字段名, value: 用户输入值）</summary>
-        [JsonProperty("data")]
+        [JsonIgnore]
         public Dictionary<string, string?>? Data { get; set; }
 
+        private readonly HashSet<string> _passwordFields = new(StringComparer.Ordinal);
+
+        internal void ProtectInputData(IReadOnlyDictionary<string, MaaInterfaceOption> definitions)
+        {
+            if (Name != null && definitions.TryGetValue(Name, out var definition))
+                MarkPasswordFields(definition);
+            foreach (var child in SubOptions ?? []) child.ProtectInputData(definitions);
+        }
+
+        internal void CopyInputDataFrom(MaaInterfaceSelectOption source)
+        {
+            Data = source.Data == null ? null : new Dictionary<string, string?>(source.Data);
+            _passwordFields.UnionWith(source._passwordFields);
+        }
+
+        internal MaaInterfaceSelectOption CloneSelection()
+        {
+            var copy = new MaaInterfaceSelectOption
+            {
+                Name = Name,
+                SelectedCases = SelectedCases?.ToList(),
+                SubOptions = SubOptions?.Select(option => option.CloneSelection()).ToList()
+            };
+            copy.CopySelectionFrom(this);
+            copy.CopyInputDataFrom(this);
+            return copy;
+        }
+
+        /// <summary>登记该定义的密码字段，保存时加密。不写入任何值：缺失的字段跟随当前默认。</summary>
+        public void MarkPasswordFields(MaaInterfaceOption definition)
+        {
+            foreach (var input in definition.Inputs ?? [])
+                if (input.IsPassword && !string.IsNullOrEmpty(input.Name)) _passwordFields.Add(input.Name);
+        }
+
+        // Keep runtime values in memory. Only the persistence representation is encrypted.
+        // The envelope is self-describing, so loading does not depend on interface load order.
+        // A null field follows the current default, so it is not written; an empty dictionary is omitted.
+        [JsonProperty("data", NullValueHandling = NullValueHandling.Ignore)]
+        private Dictionary<string, JToken>? PersistedData
+        {
+            get
+            {
+                if (Data == null) return null;
+                var persisted = Data.Where(pair => pair.Value != null).ToDictionary(pair => pair.Key, pair =>
+                    _passwordFields.Contains(pair.Key)
+                        ? (JToken)new JObject { ["encrypted"] = SimpleEncryptionHelper.Encrypt("pi-password:" + pair.Value) }
+                        : new JValue(pair.Value));
+                return persisted.Count == 0 ? null : persisted;
+            }
+            set
+            {
+                Data = value?.ToDictionary(pair => pair.Key, pair =>
+                {
+                    if (pair.Value is JObject envelope && envelope["encrypted"]?.Type == JTokenType.String)
+                    {
+                        _passwordFields.Add(pair.Key);
+                        var plaintext = SimpleEncryptionHelper.Decrypt(envelope["encrypted"]!.Value<string>()!);
+                        return plaintext.StartsWith("pi-password:", StringComparison.Ordinal) ? plaintext[12..] : string.Empty;
+                    }
+                    return pair.Value.Type == JTokenType.Null ? null : pair.Value.Value<string>();
+                });
+            }
+        }
+
         /// <summary>子配置项列表（当选中某个 case 时会展开的选项）</summary>
-        [JsonProperty("sub_options")]
+        [JsonProperty("sub_options", NullValueHandling = NullValueHandling.Ignore)]
         public List<MaaInterfaceSelectOption>? SubOptions { get; set; }
 
         /// <summary>input 类型生成的 pipeline override（运行时使用）</summary>
@@ -588,6 +870,14 @@ public partial class MaaInterface
         [JsonConverter(typeof(GenericSingleOrListConverter<string>))] [JsonProperty("controller")]
         public List<string>? Controller;
 
+        /// <summary>
+        /// 可选。指定该任务所属的分组列表。
+        /// 数组元素应与顶层 group 配置中的 name 字段对应。
+        /// 若不指定，则表示该任务不属于任何显式分组。
+        /// </summary>
+        [JsonConverter(typeof(GenericSingleOrListConverter<string>))] [JsonProperty("group")]
+        public List<string>? Group;
+
         /// <summary>文档说明（旧版兼容）</summary>
         [JsonConverter(typeof(GenericSingleOrListConverter<string>))] [JsonProperty("doc")]
         public List<string>? Document;
@@ -617,6 +907,8 @@ public partial class MaaInterface
             UpdateIcon();
             LanguageHelper.LanguageChanged += OnLanguageChangedForIcon;
         }
+
+        internal void DetachIconLanguage() => LanguageHelper.LanguageChanged -= OnLanguageChangedForIcon;
 
         private void OnLanguageChangedForIcon(object? sender, LanguageHelper.LanguageEventArgs e)
         {
@@ -672,6 +964,7 @@ public partial class MaaInterface
              if (!string.IsNullOrEmpty(other.Icon)) Icon = other.Icon;
              if (other.Resource != null) Resource = other.Resource;
              if (other.Controller != null) Controller = other.Controller;
+             if (other.Group != null) Group = other.Group;
              if (other.Document != null) Document = other.Document;
              if (other.Repeatable != null) Repeatable = other.Repeatable;
              if (other.RepeatCount != null) RepeatCount = other.RepeatCount;
@@ -700,6 +993,9 @@ public partial class MaaInterface
         [JsonProperty("path")]
         public List<string>? Path { get; set; }
 
+        [JsonProperty("hash")]
+        public string? Hash { get; set; }
+
         /// <summary>
         /// 可选。指定该资源包支持的控制器类型列表。
         /// 数组元素应与 controller 配置中的 name 字段对应。
@@ -708,6 +1004,15 @@ public partial class MaaInterface
         [JsonConverter(typeof(GenericSingleOrListConverter<string>))]
         [JsonProperty("controller")]
         public List<string>? Controller { get; set; }
+
+        /// <summary>
+        /// 可选。指定该资源包下可用的任务列表。
+        /// 数组元素应与 task 配置中的 name 字段对应。
+        /// 若不指定，则表示所有任务均可在该资源包下使用。
+        /// </summary>
+        [JsonConverter(typeof(GenericSingleOrListConverter<string>))]
+        [JsonProperty("task")]
+        public List<string>? Task { get; set; }
 
         /// <summary>
         /// 资源包的全局选项配置。
@@ -758,8 +1063,17 @@ public partial class MaaInterface
         private void UpdateDisplayName()
         {
             DisplayName = LanguageHelper.GetLocalizedDisplayName(Label, Name ?? string.Empty);
-            DisplayDescription = LanguageHelper.GetLocalizedString(Description.ResolveContentAsync().Result);
-            HasDescription = !string.IsNullOrWhiteSpace(DisplayDescription);
+            try
+            {
+                DisplayDescription = LanguageHelper.GetLocalizedString(Description.ResolveContentAsync().Result);
+                HasDescription = !string.IsNullOrWhiteSpace(DisplayDescription);
+            }
+            catch (Exception ex)
+            {
+                LoggerHelper.Warning($"Failed to resolve resource description for '{Name}': {ex.Message}");
+                DisplayDescription = string.Empty;
+                HasDescription = false;
+            }
             UpdateIcon();
         }
 
@@ -825,6 +1139,53 @@ public partial class MaaInterface
         public object? Keyboard { get; set; }
         [JsonProperty("screencap")]
         public object? ScreenCap { get; set; }
+    }
+
+    public class MaaResourceControllerMacOS
+    {
+        [JsonProperty("title_regex")]
+        public string? TitleRegex { get; set; }
+        [JsonProperty("input")]
+        public object? Input { get; set; }
+        [JsonProperty("screencap")]
+        public object? ScreenCap { get; set; }
+    }
+
+    public class MaaInterfacePreTask
+    {
+        [JsonProperty("name")] public string? Name { get; set; }
+        [JsonProperty("label")] public string? Label { get; set; }
+        [JsonProperty("description")] public string? Description { get; set; }
+        [JsonProperty("icon")] public string? Icon { get; set; }
+        [JsonProperty("exec")] public string? Exec { get; set; }
+        [JsonProperty("args")] public List<string>? Args { get; set; }
+        [JsonProperty("option")]
+        [JsonConverter(typeof(GenericSingleOrListConverter<string>))]
+        public List<string>? Option { get; set; }
+        [JsonProperty("controller")]
+        [JsonConverter(typeof(GenericSingleOrListConverter<string>))]
+        public List<string>? Controller { get; set; }
+        [JsonProperty("resource")]
+        [JsonConverter(typeof(GenericSingleOrListConverter<string>))]
+        public List<string>? Resource { get; set; }
+    }
+
+    public class MaaInterfaceSetting
+    {
+        [JsonProperty("name")] public string? Name { get; set; }
+        [JsonProperty("label")] public string? Label { get; set; }
+        [JsonProperty("description")] public string? Description { get; set; }
+        [JsonProperty("icon")] public string? Icon { get; set; }
+        [JsonProperty("option")]
+        [JsonConverter(typeof(GenericSingleOrListConverter<string>))]
+        public List<string>? Option { get; set; }
+        [JsonProperty("default_expand")] public bool? DefaultExpand { get; set; }
+    }
+
+    public class MaaResourceControllerWlRoots
+    {
+        [JsonProperty("use_win32_vk_code")]
+        public bool UseWin32VkCode { get; set; }
     }
 
     /// <summary>
@@ -898,13 +1259,37 @@ public partial class MaaInterface
         [JsonProperty("display_raw")]
         public bool? DisplayRaw { get; set; }
 
+        [JsonProperty("display_expand")]
+        public List<int>? DisplayExpand { get; set; }
+
         [JsonProperty("permission_required")]
         public bool? PermissionRequired { get; set; }
         
         [JsonConverter(typeof(GenericSingleOrListConverter<string>))]
         [JsonProperty("attach_resource_path")]
         public List<string>? AttachResourcePath { get; set; }
-        
+
+        /// <summary>
+        /// 可选。控制器级的选项配置，为一个字符串数组，数组元素应与外层 option 配置中的键名对应。
+        /// 该选项生成的参数会参与到所有使用该控制器的任务的 pipeline override 中。
+        /// </summary>
+        [JsonProperty("option")]
+        [JsonConverter(typeof(GenericSingleOrListConverter<string>))]
+        public List<string>? Option { get; set; }
+
+        /// <summary>
+        /// 可选。指定该控制器下可用的任务列表。
+        /// 数组元素应与 task 配置中的 name 字段对应。
+        /// 若不指定，则表示所有任务均可在该控制器下使用。
+        /// </summary>
+        [JsonProperty("task")]
+        [JsonConverter(typeof(GenericSingleOrListConverter<string>))]
+        public List<string>? Task { get; set; }
+
+        /// <summary>运行时使用的选项配置（与 MaaInterfaceTask.Option 类似）</summary>
+        [JsonIgnore]
+        public List<MaaInterface.MaaInterfaceSelectOption>? SelectOptions { get; set; }
+
         [JsonProperty("adb")]
         public MaaResourceControllerAdb? Adb { get; set; }
         [JsonProperty("win32")]
@@ -913,6 +1298,10 @@ public partial class MaaInterface
         public MaaResourceControllerPlayCover? PlayCover { get; set; }
         [JsonProperty("gamepad")]
         public MaaResourceControllerGamepad? Gamepad { get; set; }
+        [JsonProperty("macos")]
+        public MaaResourceControllerMacOS? MacOS { get; set; }
+        [JsonProperty("wlroots")]
+        public MaaResourceControllerWlRoots? WlRoots { get; set; }
 
         /// <summary>显示名称（用于 UI 绑定）</summary>
         [ObservableProperty] [JsonIgnore] private string _displayName = string.Empty;
@@ -962,8 +1351,17 @@ public partial class MaaInterface
                 DisplayName = ControllerType.ToResourceKey().ToLocalization();
             }
 
-            DisplayDescription = LanguageHelper.GetLocalizedString(Description.ResolveContentAsync().Result);
-            HasDescription = !string.IsNullOrWhiteSpace(DisplayDescription);
+            try
+            {
+                DisplayDescription = LanguageHelper.GetLocalizedString(Description.ResolveContentAsync().Result);
+                HasDescription = !string.IsNullOrWhiteSpace(DisplayDescription);
+            }
+            catch (Exception ex)
+            {
+                LoggerHelper.Warning($"Failed to resolve controller description for '{Name}': {ex.Message}");
+                DisplayDescription = string.Empty;
+                HasDescription = false;
+            }
 
             UpdateIcon();
         }
@@ -985,12 +1383,237 @@ public partial class MaaInterface
     }
 
 
+    /// <summary>
+    /// 预设任务配置（preset.task 中的单个任务项）
+    /// </summary>
+    public class MaaInterfacePresetTask
+    {
+        /// <summary>与顶层 task[].name 对应的任务名称</summary>
+        [JsonProperty("name")]
+        public string? Name { get; set; }
+
+        /// <summary>任务显示名称，用于在应用预设后覆盖任务展示名，支持国际化（以$开头）</summary>
+        [JsonProperty("label")]
+        public string? Label { get; set; }
+
+        /// <summary>该任务在预设中是否勾选，默认 true</summary>
+        [JsonProperty("enabled")]
+        public bool? Enabled { get; set; }
+
+        /// <summary>
+        /// 该任务各配置项的预设值。
+        /// key 为顶层 option 中的键名，value 类型取决于 option.type：
+        /// - select/switch: string（case.name）
+        /// - checkbox: string[]（case.name 数组）
+        /// - input: Dictionary&lt;string, string&gt;（输入字段 name → 值）
+        /// </summary>
+        [JsonProperty("option")]
+        public Dictionary<string, JToken>? Option { get; set; }
+    }
+
+    /// <summary>
+    /// 预设配置（一套预定义的任务勾选状态与选项值的快照）
+    /// </summary>
+    public partial class MaaInterfacePreset : ObservableObject, IDisposable
+    {
+        /// <summary>唯一标识符，用作预设 ID</summary>
+        [JsonProperty("name")]
+        public string? Name { get; set; }
+
+        /// <summary>显示名称，支持国际化（以$开头）</summary>
+        [JsonProperty("label")]
+        public string? Label { get; set; }
+
+        /// <summary>预设详细描述，支持文件路径/URL/Markdown文本，支持国际化</summary>
+        [JsonProperty("description")]
+        public string? Description { get; set; }
+
+        /// <summary>预设图标文件路径，相对于项目根目录，支持国际化</summary>
+        [JsonProperty("icon")]
+        public string? Icon { get; set; }
+
+        /// <summary>支持的控制器名称列表；为空表示支持所有控制器</summary>
+        [JsonProperty("controller")]
+        [JsonConverter(typeof(GenericSingleOrListConverter<string>))]
+        public List<string>? Controller { get; set; }
+
+        /// <summary>支持的资源包名称列表；为空表示支持所有资源包</summary>
+        [JsonProperty("resource")]
+        [JsonConverter(typeof(GenericSingleOrListConverter<string>))]
+        public List<string>? Resource { get; set; }
+
+        /// <summary>预设包含的任务配置列表</summary>
+        [JsonProperty("task")]
+        public List<MaaInterfacePresetTask>? Task { get; set; }
+
+        public bool IsApplicableTo(string? controllerName, string? resourceName)
+        {
+            var supportsController = Controller is not { Count: > 0 }
+                || Controller.Any(name => string.Equals(name?.Trim(), controllerName?.Trim(), StringComparison.OrdinalIgnoreCase));
+            var supportsResource = Resource is not { Count: > 0 }
+                || Resource.Any(name => string.Equals(name?.Trim(), resourceName?.Trim(), StringComparison.OrdinalIgnoreCase));
+            return supportsController && supportsResource;
+        }
+
+        [ObservableProperty] [JsonIgnore] private string _displayName = string.Empty;
+
+        [ObservableProperty] [JsonIgnore] private bool _hasDescription;
+
+        [ObservableProperty] [JsonIgnore] private string _displayDescription = string.Empty;
+
+        [ObservableProperty] [JsonIgnore] private string? _resolvedIcon;
+
+        [ObservableProperty] [JsonIgnore] private bool _hasIcon;
+
+        [ObservableProperty] [JsonIgnore] private string _taskCountText = string.Empty;
+
+        [ObservableProperty] [JsonIgnore] private bool _canExpandDescription;
+
+        public void InitializeDisplayName()
+        {
+            UpdateDisplayName();
+            LanguageHelper.LanguageChanged -= OnLanguageChanged;
+            LanguageHelper.LanguageChanged += OnLanguageChanged;
+        }
+
+        public void UnsubscribeLanguage()
+        {
+            LanguageHelper.LanguageChanged -= OnLanguageChanged;
+        }
+
+        private void OnLanguageChanged(object? sender, LanguageHelper.LanguageEventArgs e) => UpdateDisplayName();
+
+        private void UpdateDisplayName()
+        {
+            DisplayName = LanguageHelper.GetLocalizedDisplayName(Label, Name ?? string.Empty);
+            var totalCount = Task?.Count ?? 0;
+            var enabledCount = Task?.Count(task => task.Enabled != false) ?? 0;
+            TaskCountText = LangKeys.InstancePresetTaskCountFormat.ToLocalizationFormatted(false, enabledCount.ToString(), totalCount.ToString());
+            try
+            {
+                DisplayDescription = LanguageHelper.GetLocalizedString(Description.ResolveContentAsync().Result);
+                HasDescription = !string.IsNullOrWhiteSpace(DisplayDescription);
+                CanExpandDescription = IsDescriptionLikelyOverflowing(DisplayDescription);
+            }
+            catch (Exception ex)
+            {
+                LoggerHelper.Warning($"Failed to resolve preset description for '{Name}': {ex.Message}");
+                DisplayDescription = string.Empty;
+                HasDescription = false;
+                CanExpandDescription = false;
+            }
+            if (!string.IsNullOrWhiteSpace(Icon))
+            {
+                var iconValue = LanguageHelper.GetLocalizedString(Icon);
+                ResolvedIcon = ReplacePlaceholder(iconValue, MaaProcessor.ResourceBase, true);
+                HasIcon = !string.IsNullOrWhiteSpace(ResolvedIcon);
+            }
+            else
+            {
+                ResolvedIcon = null;
+                HasIcon = false;
+            }
+        }
+
+        public void Dispose()
+        {
+            LanguageHelper.LanguageChanged -= OnLanguageChanged;
+        }
+
+        private static bool IsDescriptionLikelyOverflowing(string description)
+        {
+            var normalized = description.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+            if (normalized.Count(character => character == '\n') >= 2)
+                return true;
+
+            var visualUnits = normalized.Sum(character => character <= sbyte.MaxValue ? 1 : 2);
+            return visualUnits > 84;
+        }
+    }
+
+    public partial class MaaInterfaceTaskGroup : ObservableObject, IDisposable
+    {
+        [JsonProperty("name")]
+        public string? Name { get; set; }
+
+        [JsonProperty("label")]
+        public string? Label { get; set; }
+
+        [JsonProperty("description")]
+        public string? Description { get; set; }
+
+        /// <summary>分组图标文件路径，相对于项目根目录。支持国际化（以$开头）</summary>
+        [JsonProperty("icon")]
+        public string? Icon { get; set; }
+
+        [JsonProperty("default_expand")]
+        public bool? DefaultExpand { get; set; } = true;
+
+        [ObservableProperty] [JsonIgnore] private string _displayName = string.Empty;
+
+        [ObservableProperty] [JsonIgnore] private bool _hasDescription;
+
+        [ObservableProperty] [JsonIgnore] private string _displayDescription = string.Empty;
+
+        [ObservableProperty] [JsonIgnore] private string? _resolvedIcon;
+
+        [ObservableProperty] [JsonIgnore] private bool _hasIcon;
+
+        public void InitializeDisplayName()
+        {
+            UpdateDisplayName();
+            LanguageHelper.LanguageChanged += OnLanguageChanged;
+        }
+
+        private void OnLanguageChanged(object? sender, LanguageHelper.LanguageEventArgs e)
+        {
+            UpdateDisplayName();
+        }
+
+        private void UpdateDisplayName()
+        {
+            DisplayName = LanguageHelper.GetLocalizedDisplayName(Label, Name ?? string.Empty);
+            try
+            {
+                DisplayDescription = LanguageHelper.GetLocalizedString(Description.ResolveContentAsync().Result);
+                HasDescription = !string.IsNullOrWhiteSpace(DisplayDescription);
+            }
+            catch (Exception ex)
+            {
+                LoggerHelper.Warning($"Failed to resolve group description for '{Name}': {ex.Message}");
+                DisplayDescription = string.Empty;
+                HasDescription = false;
+            }
+
+            if (!string.IsNullOrWhiteSpace(Icon))
+            {
+                var iconValue = LanguageHelper.GetLocalizedString(Icon);
+                ResolvedIcon = ReplacePlaceholder(iconValue, MaaProcessor.ResourceBase, true);
+                HasIcon = !string.IsNullOrWhiteSpace(ResolvedIcon);
+            }
+            else
+            {
+                ResolvedIcon = null;
+                HasIcon = false;
+            }
+        }
+
+        public void Dispose()
+        {
+            LanguageHelper.LanguageChanged -= OnLanguageChanged;
+        }
+    }
+
     [JsonProperty("interface_version")]
     public int? InterfaceVersion { get; set; }
 
     [JsonProperty("import")]
     [JsonConverter(typeof(GenericSingleOrListConverter<string>))]
     public List<string>? Import { get; set; }
+
+    [JsonProperty("pretask")]
+    [JsonConverter(typeof(GenericSingleOrListConverter<MaaInterfacePreTask>))]
+    public List<MaaInterfacePreTask>? PreTask { get; set; }
 
     /// <summary>
     /// 多语言支持配置，键为语言代码，值为对应的翻译文件路径（相对于 interface.json 同目录）
@@ -1014,6 +1637,33 @@ public partial class MaaInterface
     [JsonProperty("version")]
     public string? Version { get; set; }
 
+    [JsonProperty("telemetry")]
+    public MaaInterfaceTelemetry? Telemetry { get; set; }
+
+    public class MaaInterfaceTelemetry
+    {
+        [JsonProperty("sentry")]
+        public MaaInterfaceSentryTelemetry? Sentry { get; set; }
+    }
+
+    public class MaaInterfaceSentryTelemetry
+    {
+        [JsonProperty("dsn")]
+        public string? Dsn { get; set; }
+
+        [JsonProperty("tracing")]
+        public bool? Tracing { get; set; }
+
+        [JsonProperty("traces_sample_rate")]
+        public double? TracesSampleRate { get; set; }
+
+        [JsonProperty("failure_attachments_sample_rate")]
+        public double? FailureAttachmentsSampleRate { get; set; }
+
+        [JsonProperty("environment")]
+        public string? Environment { get; set; }
+    }
+
     [JsonProperty("__mfa_max_version")]
     public string? MFAMaxVersion { get; set; }
 
@@ -1021,7 +1671,19 @@ public partial class MaaInterface
     public string? MFAMinVersion { get; set; }
 
     [JsonProperty("welcome")]
-    public string? Welcome { get; set; }
+    [JsonConverter(typeof(MaaWelcomeConverter))]
+    public List<MaaInterfaceWelcome>? Welcome { get; set; }
+    public class MaaInterfaceWelcome
+    {
+        [JsonProperty("label")]
+        public string? Label { get; set; }
+
+        [JsonProperty("content")]
+        public string? Content { get; set; }
+
+        [JsonIgnore]
+        public bool IsLegacyString { get; set; }
+    }
 
     [JsonProperty("message")]
     public string? Message { get; set; }
@@ -1048,17 +1710,42 @@ public partial class MaaInterface
     public List<MaaResourceController>? Controller { get; set; }
     [JsonProperty("resource")]
     public List<MaaInterfaceResource>? Resource { get; set; }
+    [JsonProperty("group")]
+    public List<MaaInterfaceTaskGroup>? Group { get; set; }
     [JsonProperty("task")]
     public List<MaaInterfaceTask>? Task { get; set; }
 
     [JsonProperty("agent")]
-    public MaaInterfaceAgent? Agent { get; set; }
+    [JsonConverter(typeof(GenericSingleOrListConverter<MaaInterfaceAgent>))]
+    public List<MaaInterfaceAgent>? Agent { get; set; }
 
     [JsonProperty("advanced")]
     public Dictionary<string, MaaInterfaceAdvancedOption>? Advanced { get; set; }
 
     [JsonProperty("option")]
     public Dictionary<string, MaaInterfaceOption>? Option { get; set; }
+
+    /// <summary>
+    /// 全局选项配置，为一个字符串数组，数组元素应与 option 配置中的键名对应。
+    /// 该选项生成的参数会参与到所有任务的 pipeline override 中，优先级最低。
+    /// 覆盖顺序：global_option &lt; resource.option &lt; controller.option &lt; task.option
+    /// </summary>
+    [JsonProperty("global_option")]
+    [JsonConverter(typeof(GenericSingleOrListConverter<string>))]
+    public List<string>? GlobalOption { get; set; }
+
+    [JsonProperty("setting")]
+    public List<MaaInterfaceSetting>? Setting { get; set; }
+
+    /// <summary>运行时使用的全局选项配置（与 MaaInterfaceTask.Option 类似）</summary>
+    [JsonIgnore]
+    public List<MaaInterfaceSelectOption>? GlobalSelectOptions { get; set; }
+
+    /// <summary>
+    /// 预设配置，为一个对象数组。每个预设是一套预定义的任务勾选状态与选项值的快照。
+    /// </summary>
+    [JsonProperty("preset")]
+    public List<MaaInterfacePreset>? Preset { get; set; }
 
     [JsonExtensionData]
     public Dictionary<string, object> AdditionalData { get; set; } = new();
@@ -1214,9 +1901,18 @@ public partial class MaaInterface
         if (!string.IsNullOrEmpty(other.Name)) Name = other.Name;
         if (!string.IsNullOrEmpty(other.Label)) Label = other.Label;
         if (!string.IsNullOrEmpty(other.Version)) Version = other.Version;
+        if (other.Telemetry != null) Telemetry = other.Telemetry;
         if (!string.IsNullOrEmpty(other.MFAMaxVersion)) MFAMaxVersion = other.MFAMaxVersion;
         if (!string.IsNullOrEmpty(other.MFAMinVersion)) MFAMinVersion = other.MFAMinVersion;
-        if (!string.IsNullOrEmpty(other.Welcome)) Welcome = other.Welcome;
+        if (other.Welcome != null)
+        {
+            Welcome = other.Welcome.Select(item => new MaaInterfaceWelcome
+            {
+                Label = item.Label,
+                Content = item.Content,
+                IsLegacyString = item.IsLegacyString,
+            }).ToList();
+        }
         if (!string.IsNullOrEmpty(other.Message)) Message = other.Message;
         if (!string.IsNullOrEmpty(other.Github)) Github = other.Github;
         if (!string.IsNullOrEmpty(other.Url)) Url = other.Url;
@@ -1227,7 +1923,7 @@ public partial class MaaInterface
         if (!string.IsNullOrEmpty(other.Contact)) Contact = other.Contact;
         if (!string.IsNullOrEmpty(other.Description)) Description = other.Description;
         if (!string.IsNullOrEmpty(other.License)) License = other.License;
-        if (other.Agent != null) Agent = other.Agent;
+        if (other.Agent is { Count: > 0 }) Agent = other.Agent;
 
         Advanced = MergeDictionaries(Advanced, other.Advanced);
         Option = MergeDictionaries(Option, other.Option);
@@ -1244,7 +1940,12 @@ public partial class MaaInterface
 
         Controller = MergeLists(Controller, other.Controller, c => c.Name);
         Resource = MergeLists(Resource, other.Resource, r => r.Name);
+        Group = MergeLists(Group, other.Group, g => g.Name);
         Task = MergeTasks(Task, other.Task);
+        Preset = MergeLists(Preset, other.Preset, p => p.Name);
+        PreTask = AppendLists(PreTask, other.PreTask);
+        Setting = AppendLists(Setting, other.Setting);
+        GlobalOption = AppendDistinct(GlobalOption, other.GlobalOption);
     }
 
     private static Dictionary<TK, TV>? MergeDictionaries<TK, TV>(Dictionary<TK, TV>? first, Dictionary<TK, TV>? second) where TK : notnull
@@ -1331,6 +2032,18 @@ public partial class MaaInterface
         return result;
     }
 
+    private static List<T>? AppendLists<T>(List<T>? first, List<T>? second)
+    {
+        if (first == null && second == null) return null;
+        return [.. first ?? [], .. second ?? []];
+    }
+
+    private static List<string>? AppendDistinct(List<string>? first, List<string>? second)
+    {
+        if (first == null && second == null) return null;
+        return (first ?? []).Concat(second ?? []).Distinct().ToList();
+    }
+
     public override string? ToString()
     {
         var settings = new JsonSerializerSettings
@@ -1343,3 +2056,4 @@ public partial class MaaInterface
         return JsonConvert.SerializeObject(this, settings);
     }
 }
+

@@ -30,8 +30,12 @@
             Margin="20,24,0,0"
             Text="{markup:I18n {x:Static helper:LangKeys.Settings}}" />
         <suki:SukiStackPage Margin="16,0,16,16" Name="Settings">
-            <suki:SettingsLayout Name="SettingsLayout" ScrollAnimationSpeed="3" MinWidthWhetherStackSummaryShow="700" StackSummaryWidth="220">
+            <suki:SettingsLayout Name="SettingsLayout" ScrollAnimationSpeed="3" MinWidthWhetherStackSummaryShow="700"
+                                 StackSummaryWidth="220">
                 <suki:SettingsLayout.Items>
+                    <suki:SettingsLayoutItem x:Name="DesktopProfileSettings" Header="命名配置">
+                        <settings:ConfigurationMgrUserControl />
+                    </suki:SettingsLayoutItem>
                     <suki:SettingsLayoutItem
                         Content="{extensions:ServiceProvider ServiceType={x:Type settings:TimerSettingsUserControl}}"
                         Header="{markup:I18n {x:Static helper:LangKeys.ScheduleSettings}}" />

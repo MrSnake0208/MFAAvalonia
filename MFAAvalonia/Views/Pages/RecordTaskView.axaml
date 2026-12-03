@@ -10,12 +10,12 @@
     xmlns:markup="https://codewf.com"
     xmlns:suki="https://github.com/kikipoulet/SukiUI"
     xmlns:fluent="clr-namespace:FluentIcons.Avalonia.Fluent;assembly=FluentIcons.Avalonia.Fluent"
-    xmlns:avalonia1="clr-namespace:FluentIcons.Avalonia;assembly=FluentIcons.Avalonia"
     xmlns:maa="clr-namespace:MFAAvalonia.Extensions.MaaFW"
     xmlns:converters="clr-namespace:MFAAvalonia.Helper.Converters"
     xmlns:calcBinding="clr-namespace:CalcBinding;assembly=CalcBindingAva"
     xmlns:binding="clr-namespace:MaaFramework.Binding;assembly=MaaFramework.Binding"
     xmlns:ex="clr-namespace:MFAAvalonia.Extensions"
+    xmlns:sukiExtensions="clr-namespace:SukiUI.Extensions;assembly=SukiUI"
     xmlns:controls="clr-namespace:MFAAvalonia.Views.UserControls"
     d:DesignWidth="1200"
     d:DesignHeight="800"
@@ -57,7 +57,7 @@
                                            Text="{markup:I18n {x:Static helper:LangKeys.ResourceOption}}"
                                            VerticalAlignment="Center" />
                                 <ComboBox Margin="8 0 0 0" Grid.Column="1"
-                                          ex:ComboBoxExtensions.DisableNavigationOnLostFocus="True"
+                                          sukiExtensions:ComboBoxExtensions.DisableNavigationOnLostFocus="True"
                                           IsEnabled="{Binding Idle, Source={x:Static helper:Instances.RootViewModel}}"
                                           ItemsSource="{Binding CurrentResources}"
                                           MinWidth="150" HorizontalAlignment="Stretch"
@@ -115,7 +115,7 @@
                                            Text="{markup:I18n {x:Static helper:LangKeys.ControllerType}}"
                                            VerticalAlignment="Center" />
                                 <ComboBox Margin="8 0 0 0" Grid.Column="1" x:Name="ControllerComboBox"
-                                          ex:ComboBoxExtensions.DisableNavigationOnLostFocus="True"
+                                          sukiExtensions:ComboBoxExtensions.DisableNavigationOnLostFocus="True"
                                           IsEnabled="{calcBinding:Binding '!LockController and Idle',Source={x:Static helper:Instances.RootViewModel}}"
                                           ItemsSource="{Binding ControllerOptions}"
                                           SelectedItem="{Binding SelectedController, Mode=TwoWay}"
@@ -173,7 +173,7 @@
                                            Text="{markup:I18n {x:Static helper:LangKeys.CurrentController}}"
                                            VerticalAlignment="Center" />
                                 <ComboBox Grid.Column="1" x:Name="DeviceComboBox"
-                                          ex:ComboBoxExtensions.DisableNavigationOnLostFocus="True"
+                                          sukiExtensions:ComboBoxExtensions.DisableNavigationOnLostFocus="True"
                                           Classes="LimitWidth" Height="35"
                                           IsEnabled="{Binding Idle, Source={x:Static helper:Instances.RootViewModel}}"
                                           ItemsSource="{Binding Devices}"
@@ -219,7 +219,7 @@
                                         IsEnabled="{Binding Idle, Source={x:Static helper:Instances.RootViewModel}}"
                                         IsVisible="{calcBinding:Binding 'CurrentController == maa:MaaControllerTypes.Adb'}"
                                         Padding="0" ToolTip.Tip="{markup:I18n {x:Static helper:LangKeys.Custom}}">
-                                    <avalonia1:FluentIcon Height="18" Icon="DesktopEdit" IconSize="Size16"
+                                    <fluent:FluentIcon Height="18" Icon="DesktopEdit" IconSize="Size16"
                                                           IconVariant="Regular" />
                                 </Button>
                                 <Button Classes="BasicTight TaskQueueBasicTight"
@@ -228,7 +228,7 @@
                                         IsVisible="{calcBinding:Binding 'CurrentController == maa:MaaControllerTypes.PlayCover'}"
                                         Padding="0"
                                         ToolTip.Tip="{markup:I18n {x:Static helper:LangKeys.EditControllerConfiguration}}">
-                                    <avalonia1:FluentIcon Height="18" Icon="DesktopEdit" IconSize="Size16"
+                                    <fluent:FluentIcon Height="18" Icon="DesktopEdit" IconSize="Size16"
                                                           IconVariant="Regular" />
                                 </Button>
                                 <Button Classes="BasicTight TaskQueueBasicTight"
@@ -278,7 +278,7 @@
                                                Text="{markup:I18n {x:Static helper:LangKeys.ResourceOption}}"
                                                VerticalAlignment="Center" />
                                     <ComboBox Margin="8 0 0 0" Grid.Column="1"
-                                              ex:ComboBoxExtensions.DisableNavigationOnLostFocus="True"
+                                              sukiExtensions:ComboBoxExtensions.DisableNavigationOnLostFocus="True"
                                               IsEnabled="{Binding Idle, Source={x:Static helper:Instances.RootViewModel}}"
                                               ItemsSource="{Binding CurrentResources}"
                                               MinWidth="150" HorizontalAlignment="Stretch"
@@ -338,7 +338,7 @@
                                                Text="{markup:I18n {x:Static helper:LangKeys.ControllerType}}"
                                                VerticalAlignment="Center" />
                                     <ComboBox Margin="8 0 0 0" Grid.Column="1"
-                                              ex:ComboBoxExtensions.DisableNavigationOnLostFocus="True"
+                                              sukiExtensions:ComboBoxExtensions.DisableNavigationOnLostFocus="True"
                                               IsEnabled="{calcBinding:Binding '!LockController and Idle',Source={x:Static helper:Instances.RootViewModel}}"
                                               ItemsSource="{Binding ControllerOptions}"
                                               SelectedItem="{Binding SelectedController, Mode=TwoWay}"
@@ -395,7 +395,7 @@
                                                Text="{markup:I18n {x:Static helper:LangKeys.CurrentController}}"
                                                VerticalAlignment="Center" />
                                     <ComboBox Grid.Column="1"
-                                              ex:ComboBoxExtensions.DisableNavigationOnLostFocus="True"
+                                              sukiExtensions:ComboBoxExtensions.DisableNavigationOnLostFocus="True"
                                               Classes="LimitWidth" Height="35"
                                               IsEnabled="{Binding Idle, Source={x:Static helper:Instances.RootViewModel}}"
                                               ItemsSource="{Binding Devices}"
@@ -442,7 +442,7 @@
                                             IsEnabled="{Binding Idle, Source={x:Static helper:Instances.RootViewModel}}"
                                             IsVisible="{calcBinding:Binding 'CurrentController == maa:MaaControllerTypes.Adb'}"
                                             Padding="0" ToolTip.Tip="{markup:I18n {x:Static helper:LangKeys.Custom}}">
-                                        <avalonia1:FluentIcon Height="18" Icon="DesktopEdit" IconSize="Size16"
+                                        <fluent:FluentIcon Height="18" Icon="DesktopEdit" IconSize="Size16"
                                                               IconVariant="Regular" />
                                     </Button>
                                     <Button Classes="BasicTight TaskQueueBasicTight"
@@ -451,7 +451,7 @@
                                             IsVisible="{calcBinding:Binding 'CurrentController == maa:MaaControllerTypes.PlayCover'}"
                                             Padding="0"
                                             ToolTip.Tip="{markup:I18n {x:Static helper:LangKeys.EditControllerConfiguration}}">
-                                        <avalonia1:FluentIcon Height="18" Icon="DesktopEdit" IconSize="Size16"
+                                        <fluent:FluentIcon Height="18" Icon="DesktopEdit" IconSize="Size16"
                                                               IconVariant="Regular" />
                                     </Button>
                                     <Button Classes="BasicTight TaskQueueBasicTight"

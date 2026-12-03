@@ -27,7 +27,6 @@ public partial class RecordTaskView : UserControl
         InitializeComponent();
         Loaded += OnTopToolbarLoaded;
         Unloaded += OnTopToolbarUnloaded;
-        ApplyStoredColumnWidths();
         this.AttachedToVisualTree += (_, _) =>
         {
             (DataContext as RecordTaskViewModel)?.Initialize();
@@ -37,14 +36,14 @@ public partial class RecordTaskView : UserControl
     private void ApplyStoredColumnWidths()
     {
         var grid = MainGrid ?? this.FindControl<Grid>("MainGrid");
-        if (grid == null || grid.ColumnDefinitions.Count < 5)
+        if (grid == null || grid.ColumnDefinitions.Count < 5 || _currentTaskViewModel is not { } vm)
         {
             return;
         }
 
-        grid.ColumnDefinitions[0].Width = GridLengthStorage.Load(ConfigurationKeys.TaskQueueColumn1Width, new GridLength(1, GridUnitType.Star));
-        grid.ColumnDefinitions[2].Width = GridLengthStorage.Load(ConfigurationKeys.TaskQueueColumn2Width, new GridLength(1, GridUnitType.Star));
-        grid.ColumnDefinitions[4].Width = GridLengthStorage.Load(ConfigurationKeys.TaskQueueColumn3Width, new GridLength(1, GridUnitType.Star));
+        grid.ColumnDefinitions[0].Width = GridLengthStorage.Load(vm.Processor.InstanceConfiguration, ConfigurationKeys.TaskQueueColumn1Width, new GridLength(1, GridUnitType.Star));
+        grid.ColumnDefinitions[2].Width = GridLengthStorage.Load(vm.Processor.InstanceConfiguration, ConfigurationKeys.TaskQueueColumn2Width, new GridLength(1, GridUnitType.Star));
+        grid.ColumnDefinitions[4].Width = GridLengthStorage.Load(vm.Processor.InstanceConfiguration, ConfigurationKeys.TaskQueueColumn3Width, new GridLength(1, GridUnitType.Star));
     }
 
     private TaskQueueViewModel? ActiveTaskViewModel =>
@@ -64,6 +63,7 @@ public partial class RecordTaskView : UserControl
         }
 
         _currentTaskViewModel = next;
+        ApplyStoredColumnWidths();
         if (TopToolbar != null)
         {
             TopToolbar.DataContext = _currentTaskViewModel;
@@ -123,6 +123,8 @@ public partial class RecordTaskView : UserControl
 
     private void OnTaskQueueViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(TaskQueueViewModel.DesktopProfileRevision))
+            ApplyStoredColumnWidths();
         if (e.PropertyName == nameof(TaskQueueViewModel.CurrentController))
         {
             UpdateDeviceColumns();
@@ -184,36 +186,14 @@ public partial class RecordTaskView : UserControl
     // 与主页相同语义：在分隔条拖拽结束时写回列宽并持久化
     private void GridSplitter_DragCompleted(object? sender, VectorEventArgs e)
     {
-        if (MainGrid == null)
-        {
-            LoggerHelper.Error("GridSplitter_DragCompleted: MainGrid is null");
-            return;
-        }
-
-        Dispatcher.UIThread.Post(() =>
-        {
-            try
-            {
-                var actualCol1Width = MainGrid.ColumnDefinitions[0].ActualWidth;
-                var col1Width = MainGrid.ColumnDefinitions[0].Width;
-                var col2Width = MainGrid.ColumnDefinitions[2].Width;
-                var col3Width = MainGrid.ColumnDefinitions[4].Width;
-
-                if (col1Width is { IsStar: true, Value: 0 } && actualCol1Width > 0)
-                {
-                    col1Width = new GridLength(actualCol1Width, GridUnitType.Pixel);
-                    MainGrid.ColumnDefinitions[0].Width = col1Width;
-                }
-
-                GridLengthStorage.Save(ConfigurationKeys.TaskQueueColumn1Width, col1Width);
-                GridLengthStorage.Save(ConfigurationKeys.TaskQueueColumn2Width, col2Width);
-                GridLengthStorage.Save(ConfigurationKeys.TaskQueueColumn3Width, col3Width);
-            }
-            catch (Exception ex)
-            {
-                LoggerHelper.Error($"更新列宽失败: {ex.Message}");
-            }
-        });
+        if (MainGrid == null || _currentTaskViewModel is not { Idle: true } vm) return;
+        var config = vm.Processor.InstanceConfiguration;
+        var column1 = MainGrid.ColumnDefinitions[0];
+        if (column1.Width is { IsStar: true, Value: 0 } && column1.ActualWidth > 0)
+            column1.Width = new GridLength(column1.ActualWidth, GridUnitType.Pixel);
+        GridLengthStorage.Save(config, ConfigurationKeys.TaskQueueColumn1Width, column1.Width);
+        GridLengthStorage.Save(config, ConfigurationKeys.TaskQueueColumn2Width, MainGrid.ColumnDefinitions[2].Width);
+        GridLengthStorage.Save(config, ConfigurationKeys.TaskQueueColumn3Width, MainGrid.ColumnDefinitions[4].Width);
     }
 
     // 删除选中的录制文件

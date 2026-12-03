@@ -38,8 +38,7 @@ public class MaaInterfaceSelectOptionConverter(bool serializeAsStringArray) : Js
                     {
                         list.Add(new MaaInterface.MaaInterfaceSelectOption
                         {
-                            Name = item.ToString(),
-                            Index = 0
+                            Name = item.ToString()
                         });
                     }
 
@@ -48,7 +47,8 @@ public class MaaInterfaceSelectOptionConverter(bool serializeAsStringArray) : Js
 
                 if (firstElement.Type == JTokenType.Object)
                 {
-                    return token.ToObject<List<MaaInterface.MaaInterfaceSelectOption>>(serializer);
+                    // 不传 serializer 以避免 converter 无限递归
+                    return token.ToObject<List<MaaInterface.MaaInterfaceSelectOption>>();
                 }
 
                 // 处理其他数组元素类型（如 null 元素）
@@ -60,8 +60,7 @@ public class MaaInterfaceSelectOptionConverter(bool serializeAsStringArray) : Js
                 {
                     new()
                     {
-                        Name = oName ?? "",
-                        Index = 0
+                        Name = oName ?? ""
                     }
                 };
             case JTokenType.None:
@@ -90,47 +89,8 @@ public class MaaInterfaceSelectOptionConverter(bool serializeAsStringArray) : Js
             {
                 foreach (var option in selectOptions)
                 {
-                    JObject obj = new JObject
-                    {
-                        ["name"] = option.Name,
-                        ["index"] = option.Index
-                    };
-
-                    // 保存 input 类型的 Data 字典
-                    if (option.Data != null && option.Data.Count > 0)
-                    {
-                        obj["data"] = JObject.FromObject(option.Data);
-                    }
-
-                    // 递归保存子选项
-                    if (option.SubOptions != null && option.SubOptions.Count > 0)
-                    {
-                        var subArray = new JArray();
-                        foreach (var subOption in option.SubOptions)
-                        {
-                            var subObj = new JObject
-                            {
-                                ["name"] = subOption.Name,
-                                ["index"] = subOption.Index
-                            };
-
-                            if (subOption.Data != null && subOption.Data.Count > 0)
-                            {
-                                subObj["data"] = JObject.FromObject(subOption.Data);
-                            }
-
-                            // 递归处理嵌套子选项
-                            if (subOption.SubOptions != null && subOption.SubOptions.Count > 0)
-                            {
-                                subObj["sub_options"] = SerializeSubOptions(subOption.SubOptions);
-                            }
-
-                            subArray.Add(subObj);
-                        }
-                        obj["sub_options"] = subArray;
-                    }
-
-                    array.Add(obj);
+                    // The model owns client fields and encrypted input persistence at every depth.
+                    array.Add(JObject.FromObject(option, serializer));
                 }
             }
 
@@ -138,32 +98,4 @@ public class MaaInterfaceSelectOptionConverter(bool serializeAsStringArray) : Js
         }
     }
 
-    /// <summary>
-    /// 递归序列化子选项列表
-    /// </summary>
-    private static JArray SerializeSubOptions(List<MaaInterface.MaaInterfaceSelectOption> subOptions)
-    {
-        var array = new JArray();
-        foreach (var option in subOptions)
-        {
-            var obj = new JObject
-            {
-                ["name"] = option.Name,
-                ["index"] = option.Index
-            };
-
-            if (option.Data != null && option.Data.Count > 0)
-            {
-                obj["data"] = JObject.FromObject(option.Data);
-            }
-
-            if (option.SubOptions != null && option.SubOptions.Count > 0)
-            {
-                obj["sub_options"] = SerializeSubOptions(option.SubOptions);
-            }
-
-            array.Add(obj);
-        }
-        return array;
-    }
 }

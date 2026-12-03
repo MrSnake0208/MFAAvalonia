@@ -110,7 +110,9 @@ public partial class RecordTaskViewModel : ObservableObject
     private readonly SemaphoreSlim _selectionLoadLock = new(1, 1);
     private RecordingOverlayView? _overlay;
     private readonly Dictionary<int, List<RecordedStepData>> _roundSteps = new();
-    private string? _recordingInstanceId;
+    private MaaProcessor? _recordingProcessor;
+    private CancellationTokenSource? _recordingCancellation;
+    private Task? _recordingCleanup;
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(PrevRoundCommand))]
@@ -129,19 +131,19 @@ public partial class RecordTaskViewModel : ObservableObject
     // 直接转发到当前实例的 TaskQueueViewModel，避免重复逻辑。
 
     public ObservableCollection<LogItemViewModel> LogItemViewModels =>
-        ActiveTaskViewModel?.LogItemViewModels ?? EmptyLogs;
+        (_recordingProcessor?.ViewModel ?? ActiveTaskViewModel)?.LogItemViewModels ?? EmptyLogs;
 
     [RelayCommand]
     private void Clear()
     {
-        try { ActiveTaskViewModel?.ClearCommand?.Execute(null); }
+        try { (_recordingProcessor?.ViewModel ?? ActiveTaskViewModel)?.ClearCommand?.Execute(null); }
         catch (Exception ex) { LoggerHelper.Error(ex); }
     }
 
     [RelayCommand]
     private void Export()
     {
-        try { ActiveTaskViewModel?.ExportCommand?.Execute(null); }
+        try { (_recordingProcessor?.ViewModel ?? ActiveTaskViewModel)?.ExportCommand?.Execute(null); }
         catch (Exception ex) { LoggerHelper.Error(ex); }
     }
     #endregion
@@ -166,8 +168,7 @@ public partial class RecordTaskViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(IsNotRecording));
 
-        if (!value)
-            _recordingInstanceId = null;
+        OnPropertyChanged(nameof(LogItemViewModels));
 
         if (value)
             SelectedRecording = null;
@@ -352,7 +353,13 @@ public partial class RecordTaskViewModel : ObservableObject
                 ToastHelper.Error("未找到当前实例，无法开始录制");
                 return;
             }
-            _recordingInstanceId = activeProcessor.InstanceId;
+            if (_recordingProcessor != null || !activeProcessor.TryBeginRecording())
+            {
+                ToastHelper.Warn("实例正在运行或清理，请稍后再开始录制");
+                return;
+            }
+            _recordingProcessor = activeProcessor;
+            _recordingCancellation = new CancellationTokenSource();
 
             ResetRounds();
             IsRecording = true;
@@ -378,11 +385,7 @@ public partial class RecordTaskViewModel : ObservableObject
                 _overlay.Closed += (_, _) =>
                 {
                     _overlay = null;
-                    if (IsRecording)
-                    {
-                        IsRecording = false;
-                        Status = "已结束";
-                    }
+                    _ = StopRecordingAsync();
                 };
             }
 
@@ -395,31 +398,55 @@ public partial class RecordTaskViewModel : ObservableObject
         {
             LoggerHelper.Error(ex);
             ToastHelper.Error("开始录制失败");
+            if (_recordingProcessor != null) await StopRecordingAsync();
         }
 
         await Task.CompletedTask;
     }
 
     [RelayCommand]
-    private async Task StopRecordingAsync()
+    private Task StopRecordingAsync()
     {
+        if (_recordingCleanup is { IsCompleted: false }) return _recordingCleanup;
+        return _recordingCleanup = FinishRecordingAsync();
+    }
+
+    private async Task FinishRecordingAsync()
+    {
+        var processor = _recordingProcessor;
+        var cancellation = _recordingCancellation;
+        if (processor == null || cancellation == null) return;
+
+        IsRecording = false;
+        cancellation.Cancel();
         try
         {
-            IsRecording = false;
-            Status = "已结束";
-
-            if (_overlay != null)
+            await _actionLock.WaitAsync();
+            try
             {
-                _overlay.Close();
-                _overlay = null;
+                // The connection and any native action must have returned before another run can use this instance.
+                if (processor.MaaTasker is { IsRunning: true } remaining)
+                    await Task.Run(() => remaining.Stop().Wait());
+                if (processor.MaaTasker is { IsRunning: true } or { IsStopping: true })
+                    throw new InvalidOperationException("录制任务仍未停止");
+                processor.EndRecording();
+                _recordingProcessor = null;
+                _recordingCancellation = null;
+                cancellation.Dispose();
             }
+            finally { _actionLock.Release(); }
+
+            Status = "已结束";
+            var overlay = _overlay;
+            _overlay = null;
+            overlay?.Close();
+            OnPropertyChanged(nameof(LogItemViewModels));
         }
         catch (Exception ex)
         {
             LoggerHelper.Error(ex);
+            ToastHelper.Error("录制尚未停止，请重试");
         }
-
-        await Task.CompletedTask;
     }
 
     [RelayCommand]
@@ -434,9 +461,14 @@ public partial class RecordTaskViewModel : ObservableObject
             return;
         }
 
+        var processor = _recordingProcessor;
+        var cancellation = _recordingCancellation;
+        if (processor == null || cancellation == null) return;
+        var token = cancellation.Token;
         await _actionLock.WaitAsync();
         try
         {
+            token.ThrowIfCancellationRequested();
             if (!ActionTemplates.TryGetValue(actionName, out var template))
             {
                 ToastHelper.Warn($"未找到动作模板：{actionName}");
@@ -450,14 +482,7 @@ public partial class RecordTaskViewModel : ObservableObject
                 return;
             }
 
-            var processor = GetRecordingProcessor();
-            if (processor == null)
-            {
-                ToastHelper.Error("未找到录制实例，请重新开始录制");
-                return;
-            }
-
-            var tasker = await processor.GetTaskerAsync();
+            var tasker = await Task.Run(() => processor.GetTaskerAsync(token), token);
             if (tasker == null)
             {
                 ToastHelper.Error("未连接到控制器/Agent");
@@ -466,22 +491,38 @@ public partial class RecordTaskViewModel : ObservableObject
 
             await Task.Run(() =>
             {
+                token.ThrowIfCancellationRequested();
                 switch (template.Kind)
                 {
                     case FightActionKind.Click:
                         var (cx, cy) = template.GetClickPoint();
-                        tasker.Click(cx, cy);
+                        if (tasker.Controller.Click(cx, cy).Wait() != MaaJobStatus.Succeeded)
+                            throw new InvalidOperationException("点击失败");
                         break;
                     case FightActionKind.Swipe:
                         var args = template.GetSwipeArgs();
-                        tasker.Swipe(args.StartX, args.StartY, args.EndX, args.EndY, args.DurationMs);
+                        if (tasker.Controller.Swipe(args.StartX, args.StartY, args.EndX, args.EndY, args.DurationMs)
+                            .Wait() != MaaJobStatus.Succeeded)
+                            throw new InvalidOperationException("滑动失败");
                         break;
                     case FightActionKind.PipelineTask:
                         // 直接调用已注册的 pipeline task
                         if (!string.IsNullOrWhiteSpace(template.TaskName))
                         {
                             var pipelineJob = tasker.AppendTask(template.TaskName);
-                            pipelineJob.WaitFor(MaaJobStatus.Succeeded);
+                            Task? abort = null;
+                            var registration = token.Register(() =>
+                                abort = Task.Run(() => tasker.Stop().Wait()));
+                            try
+                            {
+                                if (pipelineJob.WaitFor(MaaJobStatus.Succeeded) == null)
+                                    throw new InvalidOperationException("录制动作未成功完成");
+                            }
+                            finally
+                            {
+                                registration.Dispose();
+                                abort?.GetAwaiter().GetResult();
+                            }
                         }
                         break;
                     default:
@@ -489,12 +530,16 @@ public partial class RecordTaskViewModel : ObservableObject
                 }
             });
 
+            token.ThrowIfCancellationRequested();
             AppendStep(actionName, triggeredAt);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
         }
         catch (Exception ex)
         {
             LoggerHelper.Error(ex);
-            ToastHelper.Error("执行动作失败");
+            if (!token.IsCancellationRequested) ToastHelper.Error("执行动作失败");
         }
         finally
         {
@@ -1074,18 +1119,6 @@ public partial class RecordTaskViewModel : ObservableObject
     {
         if (!_roundSteps.ContainsKey(round))
             _roundSteps[round] = new List<RecordedStepData>();
-    }
-
-    private MaaProcessor? GetRecordingProcessor()
-    {
-        if (string.IsNullOrWhiteSpace(_recordingInstanceId))
-        {
-            return ActiveProcessor;
-        }
-
-        return MaaProcessorManager.Instance.TryGetInstance(_recordingInstanceId, out var processor)
-            ? processor
-            : null;
     }
 
     private int GetTotalRecordedStepCount() => _roundSteps.Values.Sum(static s => s.Count);

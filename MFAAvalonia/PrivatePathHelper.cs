@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Loader;
 using System.Runtime.Versioning;
@@ -13,6 +14,9 @@ public static class PrivatePathHelper
 {
     // 缓存已加载的库句柄，避免重复加载
     private static readonly Dictionary<string, IntPtr> _loadedLibraries = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly object _resolverLock = new();
+    private static bool _managedResolverRegistered;
+    private static bool _nativeResolverRegistered;
 
     // Windows API: 添加 DLL 搜索目录
     [SupportedOSPlatform("windows")]
@@ -23,12 +27,67 @@ public static class PrivatePathHelper
     /// 设置原生库解析器
     /// 使用 AssemblyLoadContext.ResolvingUnmanagedDll 事件，不会与第三方库的 SetDllImportResolver 冲突
     /// </summary>
-    public static void SetupNativeLibraryResolver()
+    public static void SetupNativeLibraryResolver(bool enableManagedLibraryResolver = true, bool useAppLogger = true)
     {
+        void Log(string message, bool warning = false)
+        {
+            // The app logger resolves the active profile, which would load configuration during the assistant.
+            if (!useAppLogger)
+                Console.Error.WriteLine(message);
+            else if (warning)
+                LoggerHelper.Warning(message);
+            else
+                LoggerHelper.Info(message);
+        }
+
         try
         {
             string baseDirectory = AppContext.BaseDirectory;
             var libsPath = Path.Combine(baseDirectory, AppContext.GetData("SubdirectoriesToProbe") as string ?? "libs");
+
+            lock (_resolverLock)
+            {
+                if (enableManagedLibraryResolver && !_managedResolverRegistered)
+                {
+                    AssemblyLoadContext.Default.Resolving += (_, assemblyName) =>
+                    {
+                        try
+                        {
+                            var assemblyPath = FindManagedAssemblyInLibs(libsPath, assemblyName);
+                            if (assemblyPath == null)
+                            {
+                                return null;
+                            }
+
+                            var loadedAssembly = AssemblyLoadContext.Default.LoadFromAssemblyPath(assemblyPath);
+
+                            try
+                            {
+                                Log($"已从 libs 目录加载托管程序集：{assemblyPath}");
+                            }
+                            catch
+                            {
+                            }
+
+                            return loadedAssembly;
+                        }
+                        catch (Exception ex)
+                        {
+                            try
+                            {
+                                Log($"解析托管程序集失败：{assemblyName.FullName}，原因：{ex.Message}", warning: true);
+                            }
+                            catch
+                            {
+                            }
+
+                            return null;
+                        }
+                    };
+
+                    _managedResolverRegistered = true;
+                }
+            }
 
             // Windows: 使用 AddDllDirectory API 添加搜索路径（更高效，避免黑魔法）
             if (OperatingSystem.IsWindows())
@@ -38,11 +97,11 @@ public static class PrivatePathHelper
                     try
                     {
                         AddDllDirectory(libsPath);
-                        LoggerHelper.Info($"Added DLL directory (Windows API): {libsPath}");
+                        Log($"已通过 Windows API 添加 DLL 搜索目录：{libsPath}");
                     }
                     catch (Exception ex)
                     {
-                        LoggerHelper.Warning($"Failed to add DLL directory: {ex.Message}");
+                        Log($"添加 DLL 搜索目录失败：{ex.Message}", warning: true);
                     }
                 }
 
@@ -56,55 +115,63 @@ public static class PrivatePathHelper
                 }
             }
 
-            AssemblyLoadContext.Default.ResolvingUnmanagedDll += (assembly, libraryName) =>
+            lock (_resolverLock)
             {
-                try
+                if (!_nativeResolverRegistered)
                 {
-                    // 检查缓存
-                    if (_loadedLibraries.TryGetValue(libraryName, out IntPtr cachedHandle))
+                    AssemblyLoadContext.Default.ResolvingUnmanagedDll += (assembly, libraryName) =>
                     {
-                        return cachedHandle;
-                    }
-
-                    string? libraryPath = null;
-
-                    // 首先在 libs 文件夹中查找
-                    if (Directory.Exists(libsPath))
-                    {
-                        libraryPath = FindLibraryInLibs(libsPath, libraryName);
-                    }
-
-                    if (libraryPath != null)
-                    {
-                        IntPtr handle = NativeLibrary.Load(libraryPath);
-                        _loadedLibraries[libraryName] = handle;
-
                         try
                         {
-                            LoggerHelper.Info($"Loaded native library: {libraryPath}");
+                            // 检查缓存
+                            if (_loadedLibraries.TryGetValue(libraryName, out IntPtr cachedHandle))
+                            {
+                                return cachedHandle;
+                            }
+
+                            string? libraryPath = null;
+
+                            // 首先在 libs 文件夹中查找
+                            if (Directory.Exists(libsPath))
+                            {
+                                libraryPath = FindLibraryInLibs(libsPath, libraryName);
+                            }
+
+                            if (libraryPath != null)
+                            {
+                                IntPtr handle = NativeLibrary.Load(libraryPath);
+                                _loadedLibraries[libraryName] = handle;
+
+                                try
+                                {
+                                    Log($"已加载原生库：{libraryPath}");
+                                }
+                                catch { }
+
+                                return handle;
+                            }
+
+                            // 返回 IntPtr.Zero 让系统使用默认的解析逻辑
+                            return IntPtr.Zero;
                         }
-                        catch { }
+                        catch (Exception ex)
+                        {
+                            try
+                            {
+                                Log($"解析原生库失败：{libraryName}，原因：{ex.Message}", warning: true);
+                            }
+                            catch { }
+                            return IntPtr.Zero;
+                        }
+                    };
 
-                        return handle;
-                    }
-
-                    // 返回 IntPtr.Zero 让系统使用默认的解析逻辑
-                    return IntPtr.Zero;
+                    _nativeResolverRegistered = true;
                 }
-                catch (Exception ex)
-                {
-                    try
-                    {
-                        LoggerHelper.Warning($"Failed to resolve native library '{libraryName}': {ex.Message}");
-                    }
-                    catch { }
-                    return IntPtr.Zero;
-                }
-            };
+            }
 
             try
             {
-                LoggerHelper.Info("Native library resolver setup completed using AssemblyLoadContext.ResolvingUnmanagedDll");
+                Log($"库解析器初始化完成：libsPath={libsPath}，目录存在={Directory.Exists(libsPath)}");
             }
             catch { }
         }
@@ -112,9 +179,30 @@ public static class PrivatePathHelper
         {
             try
             {
-                LoggerHelper.Warning($"Failed to setup native library resolver: {ex.Message}");
+                Log($"初始化原生库解析器失败：{ex.Message}", warning: true);
             }
             catch { }
+        }
+    }
+
+    /// <summary>
+    /// 在 libs 文件夹中查找托管程序集
+    /// </summary>
+    private static string? FindManagedAssemblyInLibs(string libsPath, AssemblyName assemblyName)
+    {
+        try
+        {
+            if (!Directory.Exists(libsPath) || string.IsNullOrWhiteSpace(assemblyName.Name))
+            {
+                return null;
+            }
+
+            var assemblyPath = Path.Combine(libsPath, assemblyName.Name + ".dll");
+            return File.Exists(assemblyPath) ? assemblyPath : null;
+        }
+        catch
+        {
+            return null;
         }
     }
 
@@ -284,7 +372,7 @@ public static class PrivatePathHelper
                 {
                     try
                     {
-                        LoggerHelper.Warning($"Failed to enumerate runtimes folder: {ex.Message}");
+                        LoggerHelper.Warning($"遍历 runtimes 目录失败：{ex.Message}");
                     }
                     catch { }
                 }
@@ -310,7 +398,7 @@ public static class PrivatePathHelper
                         fileInfo.Delete();
                         try
                         {
-                            LoggerHelper.Info($"Deleted duplicate library file: {fileInfo.Name} (found in libs or runtimes folder)");
+                            LoggerHelper.Info($"已删除重复库文件：{fileInfo.Name}（该文件也存在于 libs 或 runtimes 目录中）");
                         }
                         catch
                         {
@@ -322,7 +410,7 @@ public static class PrivatePathHelper
                         // 删除失败，记录错误但不中断程序
                         try
                         {
-                            LoggerHelper.Warning($"Failed to delete duplicate library file {fileInfo.Name}: {ex.Message}");
+                            LoggerHelper.Warning($"删除重复库文件失败：{fileInfo.Name}，原因：{ex.Message}");
                         }
                         catch
                         {
@@ -337,7 +425,7 @@ public static class PrivatePathHelper
             // 清理失败，记录错误但不中断程序
             try
             {
-                LoggerHelper.Warning($"Failed to cleanup duplicate libraries: {ex.Message}");
+                LoggerHelper.Warning($"清理重复库文件失败：{ex.Message}");
             }
             catch
             {

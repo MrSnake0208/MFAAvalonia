@@ -4,6 +4,7 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Threading;
 using MaaFramework.Binding;
 using MFAAvalonia;
+using MFAAvalonia.Configuration;
 using MFAAvalonia.Helper;
 using MFAAvalonia.ViewModels.Windows;
 using Newtonsoft.Json;
@@ -11,6 +12,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -24,6 +26,7 @@ sealed class Program
     /// 主窗口关闭后的强制退出超时时间（毫秒）
     /// </summary>
     private const int ForceExitTimeoutMs = 5000;
+    private const string UpgradeAssistantExecutable = "MaaYuan 升级助手.exe";
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern int MessageBox(IntPtr hWnd, string lpText, string lpCaption, uint uType);
@@ -31,8 +34,75 @@ sealed class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        var waitArgumentIndex = Array.FindIndex(args, argument => argument.StartsWith("--wait-for-process-exit=", StringComparison.Ordinal));
+        if (waitArgumentIndex >= 0)
+        {
+            var pidText = args[waitArgumentIndex]["--wait-for-process-exit=".Length..];
+            args = args.Where((_, index) => index != waitArgumentIndex).ToArray();
+            if (int.TryParse(pidText, out var processId))
+            {
+                try
+                {
+                    using var previousProcess = Process.GetProcessById(processId);
+                    previousProcess.WaitForExit();
+                }
+                catch (ArgumentException)
+                {
+                    // The previous process already exited.
+                }
+            }
+        }
+
+        // 快速识别参数：用于更新时判断该可执行文件是否为 MFAAvalonia
+        var assistantExecutable = OperatingSystem.IsWindows()
+            && string.Equals(Path.GetFileName(Environment.ProcessPath), UpgradeAssistantExecutable, StringComparison.OrdinalIgnoreCase);
+        if (args.Length > 0 && args[0] == "--identify")
+        {
+            Console.Write(args switch
+            {
+                ["--identify", "--desktop-upgrade-assistant"] => "MaaYuan-upgrade-assistant-1",
+                ["--identify", "--desktop-upgrade"] when !assistantExecutable => "MFAAvalonia-desktop-upgrade-1",
+                _ => assistantExecutable ? "MaaYuan-upgrade-assistant-1" : "MFAAvalonia"
+            });
+            return;
+        }
+
+        if (assistantExecutable || args is ["--upgrade-assistant"])
+        {
+            PrivatePathHelper.SetupNativeLibraryResolver(useAppLogger: false);
+            AppBuilder.Configure<UpgradeAssistantApp>().UsePlatformDetect()
+                .StartWithClassicDesktopLifetime([], ShutdownMode.OnMainWindowClose);
+            return;
+        }
+
+        if (args is ["--apply-desktop-upgrade"])
+        {
+            ApplyDesktopUpgrade();
+            return;
+        }
+
+        if (AppRuntime.IsHelpRequested(args))
+        {
+            Console.Write(AppRuntime.GetHelpText(Environment.ProcessPath));
+            return;
+        }
+
         try
         {
+            var executablePath = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "MFAAvalonia.exe");
+            var instanceKey = AppRuntime.CreateInstanceKey(executablePath);
+            AppRuntime.Initialize(args, instanceKey);
+            TelemetryService.InitializeBootstrapFromInterface(AppContext.BaseDirectory);
+
+            if (!AppRuntime.IsNewInstance && AppRuntime.TryForwardLaunchCommand())
+            {
+                AppRuntime.ReleaseMutex();
+                return;
+            }
+
+            if (!AppRuntime.IsNewInstance)
+                _ = AppRuntime.TryRecoverUnresponsiveInstance();
+
             CheckSkiaAvailability();
 
             if (IsRunningInTemp())
@@ -42,15 +112,24 @@ sealed class Program
 
             LoggerHelper.InitializeLogger();
             Directory.SetCurrentDirectory(AppContext.BaseDirectory);
+            if (OperatingSystem.IsMacOS())
+                RestoreLegacyMirrorExecuteBits();
+            PendingUpdateDeletionHelper.ProcessPendingDirectories();
+#if DEBUG
+            // Debug must load freshly built managed assemblies from the output root.
+            // Falling back to libs can silently run stale Markdown/UI binaries.
+            PrivatePathHelper.SetupNativeLibraryResolver(enableManagedLibraryResolver: false);
+#else
             PrivatePathHelper.CleanupDuplicateLibraries(AppContext.BaseDirectory, AppContext.GetData("SubdirectoriesToProbe") as string);
             PrivatePathHelper.SetupNativeLibraryResolver();
-            
+#endif
+
             List<string> resultDirectories = new();
-            
+
             string baseDirectory = AppContext.BaseDirectory;
-            
+
             string runtimesPath = Path.Combine(baseDirectory, "runtimes");
-            
+
             if (!Directory.Exists(runtimesPath))
             {
                 try
@@ -71,15 +150,15 @@ sealed class Program
 
                 foreach (var filePath in maaFiles)
                 {
-                    var fileDirectory = Path.GetDirectoryName(filePath);
-                    if (!resultDirectories.Contains(fileDirectory) && fileDirectory?.Contains(VersionChecker.GetNormalizedArchitecture()) == true)
+                    var fileDirectory = Path.GetDirectoryName(filePath) ?? string.Empty;
+                    if (!resultDirectories.Contains(fileDirectory) && fileDirectory.Contains(VersionChecker.GetNormalizedArchitecture()))
                     {
                         resultDirectories.Add(fileDirectory);
                     }
                 }
                 try
                 {
-                    LoggerHelper.Info("MaaFramework runtimes: " + JsonConvert.SerializeObject(resultDirectories, Formatting.Indented));
+                    LoggerHelper.Info($"检测到 MaaFramework 运行时目录：数量={resultDirectories.Count}，路径=[{string.Join(", ", resultDirectories)}]");
                 }
                 catch
                 {
@@ -87,20 +166,11 @@ sealed class Program
                 NativeBindingContext.AppendNativeLibrarySearchPaths(resultDirectories);
             }
 
-            var mutexName = "MFAAvalonia_"
-                + RootViewModel.Version
-                + "_"
-                + Directory.GetCurrentDirectory().Replace("\\", "_")
-                    .Replace("/", "_")
-                    .Replace(":", string.Empty);
-
-            AppRuntime.Initialize(args, mutexName);
-
             try
             {
-                LoggerHelper.Info("Args: " + JsonConvert.SerializeObject(AppRuntime.Args, Formatting.Indented));
-                LoggerHelper.Info("MFA version: " + RootViewModel.Version);
-                LoggerHelper.Info(".NET version: " + RuntimeInformation.FrameworkDescription);
+                LoggerHelper.Info($"启动参数：数量={AppRuntime.Args.Count}，内容=[{string.Join(", ", AppRuntime.Args)}]");
+                LoggerHelper.Info($"程序版本：{RootViewModel.Version}");
+                LoggerHelper.Info($".NET 运行时：{RuntimeInformation.FrameworkDescription}");
             }
             catch
             {
@@ -129,6 +199,58 @@ sealed class Program
             // 使用 App类的统一错误处理方法（确保只显示一次）
             App.ShowStartupErrorAndExit(e, "程序启动");
         }
+    }
+
+    // The old Mac updater extracts files without Unix modes and only chmods the apphost it restarts.
+    [System.Runtime.Versioning.SupportedOSPlatform("macos")]
+    private static void RestoreLegacyMirrorExecuteBits()
+    {
+        const string marker = "MaaYuan.MirrorBootstrap";
+        if (!File.Exists(marker)) return;
+
+        foreach (var path in new[] { "python-runtime", "python-runtime/bin", "python-runtime/bin/python3", "MFAUpdater" })
+        {
+            if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
+                throw new IOException($"旧版 Mirror 更新无法验证此路径：{path}。请使用完整包中的升级助手。");
+        }
+        foreach (var path in new[] { "python-runtime/bin/python3", "MFAUpdater" })
+            File.SetUnixFileMode(path, File.GetUnixFileMode(path) | UnixFileMode.UserExecute);
+
+        File.Delete(marker);
+        LoggerHelper.Info("已恢复旧版 Mirror 更新所需的 Python 和更新器执行权限。");
+    }
+
+    // The external upgrader needs the real config migration, without starting the UI,
+    // scheduling tasks, or turning a recoverable failure into a GUI startup dialog.
+    private static void ApplyDesktopUpgrade()
+    {
+        try
+        {
+            Console.OutputEncoding = Encoding.UTF8;
+            PrivatePathHelper.SetupNativeLibraryResolver(useAppLogger: false);
+            var key = AppRuntime.CreateInstanceKey(Environment.ProcessPath!);
+            using var guard = new Mutex(true, $"MFAAvalonia_{key}", out var locked);
+            if (locked)
+            {
+                try
+                {
+                    var error = DesktopConfigMigration.ApplyFromExternalUpdater();
+                    if (error is null)
+                    {
+                        Console.WriteLine("MaaYuan 配置已校验。");
+                        return;
+                    }
+                    Console.Error.WriteLine(error);
+                }
+                finally { guard.ReleaseMutex(); }
+            }
+            else Console.Error.WriteLine("请先退出此安装的 MaaYuan。");
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"无法应用桌面配置升级（{ex.GetType().Name}）。");
+        }
+        Environment.ExitCode = 3;
     }
 
     /// <summary>
@@ -199,7 +321,7 @@ sealed class Program
         {
             try
             {
-                LoggerHelper.Error("SkiaSharp check failed", e);
+                LoggerHelper.Error($"SkiaSharp 依赖检测失败：{e.Message}", e);
                 if (OperatingSystem.IsWindows())
                 {
                     MessageBox(IntPtr.Zero,
@@ -235,7 +357,7 @@ sealed class Program
         {
             var tempPath = Path.GetTempPath();
             var currentPath = AppContext.BaseDirectory;
-            
+
             if (string.IsNullOrEmpty(tempPath) || string.IsNullOrEmpty(currentPath))
             {
                 return false;

@@ -5,40 +5,95 @@ using MFAAvalonia.Configuration;
 using MFAAvalonia.Extensions;
 using MFAAvalonia.Extensions.MaaFW;
 using MFAAvalonia.Helper;
+using MFAAvalonia.ViewModels.Other;
 using SukiUI.Dialogs;
 using System;
 using System.Linq;
+using System.ComponentModel;
+using MFAAvalonia.ViewModels.Pages;
 
 namespace MFAAvalonia.ViewModels.Windows;
 
 public partial class RootViewModel : ViewModelBase
 {
+    private TaskQueueViewModel? _trackedActiveTaskQueueViewModel;
+
     protected override void Initialize()
     {
-        CheckDebug();
-        RefreshConfigReadOnly();
-    }
-
-    [ObservableProperty] private bool _idle = true;
-    [ObservableProperty] private bool _isWindowVisible = true;
-
-    [ObservableProperty] private bool _isRunning;
-    [ObservableProperty] private bool _isConfigReadOnly;
-
-    partial void OnIsRunningChanged(bool value)
-    {
-        Idle = !value;
-    }
-
-    public void RefreshConfigReadOnly()
-    {
-        if (!MaaProcessorManager.IsInstanceCreated || MaaProcessorManager.Instance.Current == null)
+        if (OperatingSystem.IsAndroid())
         {
-            IsConfigReadOnly = false;
             return;
         }
 
-        IsConfigReadOnly = ConfigurationManager.IsConfigLockedForInstance(MaaProcessorManager.Instance.Current.InstanceId);
+        DispatcherHelper.PostOnMainThread(() =>
+        {
+            HookActiveInstanceState();
+            CheckDebug();
+        });
+    }
+
+    [ObservableProperty] private bool _idle = true;
+    [ObservableProperty] private bool _currentInstanceIdle = true;
+    [ObservableProperty] private bool _isWindowVisible = true;
+
+    [ObservableProperty] private bool _isRunning;
+
+    partial void OnIsRunningChanged(bool value)
+    {
+        OnPropertyChanged(nameof(IsRunning));
+    }
+
+    private void HookActiveInstanceState()
+    {
+        Instances.InstanceTabBarViewModel.PropertyChanged -= OnInstanceTabBarPropertyChanged;
+        Instances.InstanceTabBarViewModel.PropertyChanged += OnInstanceTabBarPropertyChanged;
+        SubscribeToActiveTaskQueueViewModel(Instances.InstanceTabBarViewModel.ActiveTab?.TaskQueueViewModel);
+    }
+
+    private void OnInstanceTabBarPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(InstanceTabBarViewModel.ActiveTab))
+        {
+            SubscribeToActiveTaskQueueViewModel(Instances.InstanceTabBarViewModel.ActiveTab?.TaskQueueViewModel);
+        }
+    }
+
+    private void SubscribeToActiveTaskQueueViewModel(TaskQueueViewModel? taskQueueViewModel)
+    {
+        if (ReferenceEquals(_trackedActiveTaskQueueViewModel, taskQueueViewModel))
+        {
+            UpdateCurrentInstanceIdle();
+            return;
+        }
+
+        if (_trackedActiveTaskQueueViewModel != null)
+        {
+            _trackedActiveTaskQueueViewModel.PropertyChanged -= OnActiveTaskQueueViewModelPropertyChanged;
+        }
+
+        _trackedActiveTaskQueueViewModel = taskQueueViewModel;
+
+        if (_trackedActiveTaskQueueViewModel != null)
+        {
+            _trackedActiveTaskQueueViewModel.PropertyChanged += OnActiveTaskQueueViewModelPropertyChanged;
+        }
+
+        UpdateCurrentInstanceIdle();
+    }
+
+    private void OnActiveTaskQueueViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(TaskQueueViewModel.IsRunning) or nameof(TaskQueueViewModel.Idle))
+        {
+            UpdateCurrentInstanceIdle();
+        }
+    }
+
+    private void UpdateCurrentInstanceIdle()
+    {
+        var isIdle = _trackedActiveTaskQueueViewModel?.Idle ?? true;
+        CurrentInstanceIdle = isIdle;
+        Idle = isIdle;
     }
 
     public static string Version
@@ -50,7 +105,7 @@ public partial class RootViewModel : ViewModelBase
             // var minor = version.Minor >= 0 ? version.Minor : 0;
             // var patch = version.Build >= 0 ? version.Build : 0;
             // return $"v{SemVersion.Parse($"{major}.{minor}.{patch}")}";
-            return "v2.7.1"; // Hardcoded version for now, replace with dynamic versioning later
+            return "v2.16.6"; // Hardcoded version for now, replace with dynamic versioning later
         }
     }
 
@@ -58,16 +113,42 @@ public partial class RootViewModel : ViewModelBase
    
     [ObservableProperty] private string? _windowUpdateInfo = "";
 
-    [ObservableProperty] private string? _resourceName;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ApplicationDisplayName))]
+    private string? _resourceName;
 
-    [ObservableProperty] private bool _isResourceNameVisible;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ApplicationDisplayName))]
+    private bool _isResourceNameVisible;
 
-    [ObservableProperty] private string? _resourceVersion;
-    [ObservableProperty] private bool _isResourceVersionVisible;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsResourceVersionVisible))]
+    private string? _resourceVersion;
 
-    [ObservableProperty] private string? _customTitle;
+    public bool IsResourceVersionVisible => !string.IsNullOrWhiteSpace(ResourceVersion);
 
-    [ObservableProperty] private bool _isCustomTitleVisible;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ApplicationDisplayName))]
+    private string? _customTitle;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ApplicationDisplayName))]
+    private bool _isCustomTitleVisible;
+
+    public string ApplicationDisplayName
+    {
+        get
+        {
+            if (IsCustomTitleVisible && !string.IsNullOrWhiteSpace(CustomTitle))
+                return CustomTitle.Trim();
+
+            if (IsResourceNameVisible && !string.IsNullOrWhiteSpace(ResourceName))
+                return ResourceName.Trim();
+
+            return LangKeys.AppTitle.ToLocalization();
+        }
+    }
+
+    public void RefreshApplicationDisplayName() => OnPropertyChanged(nameof(ApplicationDisplayName));
 
     [ObservableProperty] private bool _lockController;
 
@@ -104,18 +185,20 @@ public partial class RootViewModel : ViewModelBase
         TempResourceUpdateAction?.Invoke();
     }
     
-        partial void OnLockControllerChanged(bool value)
+    partial void OnLockControllerChanged(bool value)
+    {
+        var vm = Instances.InstanceTabBarViewModel.ActiveTab?.TaskQueueViewModel;
+        if (value && vm?.SelectedController != null)
         {
-            var vm = Instances.InstanceTabBarViewModel.ActiveTab?.TaskQueueViewModel;
-            if (value && vm?.SelectedController != null)
-            {
-                vm.ShouldShow = (int)vm.SelectedController.ControllerType;
-            }
+            vm.ShouldShow = (int)vm.SelectedController.ControllerType;
         }
+    }
 
     public void CheckDebug()
     {
-        var vm = Instances.InstanceTabBarViewModel.ActiveTab?.TaskQueueViewModel;
+        var vm = Instances.TryGetResolved<InstanceTabBarViewModel>(out var tabBarViewModel)
+            ? tabBarViewModel.ActiveTab?.TaskQueueViewModel
+            : null;
         if (IsDebugMode && _shouldTip && vm != null && !vm.Processor.IsV3)
         {
             DispatcherHelper.PostOnMainThread(() =>
@@ -128,7 +211,7 @@ public partial class RootViewModel : ViewModelBase
 
     public void SetUpdating(bool isUpdating)
     {
-        IsUpdating = isUpdating;
+        DispatcherHelper.RunOnMainThread(() => IsUpdating = isUpdating);
     }
     
     partial void OnIsDebugModeChanged(bool value)
@@ -169,7 +252,6 @@ public partial class RootViewModel : ViewModelBase
     {
         version = version.StartsWith("v") ? version : "v" + version;
         ResourceVersion = version;
-        IsResourceVersionVisible = !string.IsNullOrWhiteSpace(version);
     }
 
     public void ShowCustomTitle(string title)

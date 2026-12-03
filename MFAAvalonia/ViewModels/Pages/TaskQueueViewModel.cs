@@ -1,9 +1,8 @@
-﻿using Avalonia;
+using Avalonia;
 using Avalonia.Collections;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
-using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -18,31 +17,29 @@ using MFAAvalonia.Helper.ValueType;
 using MFAAvalonia.ViewModels.Other;
 using MFAAvalonia.ViewModels.UsersControls;
 using MFAAvalonia.ViewModels.UsersControls.Settings;
-using Newtonsoft.Json.Linq;
+using MFAAvalonia.Views.Windows;
 using Newtonsoft.Json;
-using SukiUI.Controls;
+using Newtonsoft.Json.Linq;
 using SukiUI.Dialogs;
-using SukiUI.MessageBox;
 using System;
 using System.Buffers;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.ComponentModel;
-using System.IO;
 using System.Linq;
-using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
-using MFAAvalonia.ViewModels.Windows;
 
 namespace MFAAvalonia.ViewModels.Pages;
 
-public partial class TaskQueueViewModel : ViewModelBase
+public partial class TaskQueueViewModel : ViewModelBase, IDisposable
 {
     private readonly MaaProcessor _processorField;
+    private readonly DispatcherTimer _taskRunElapsedTimer;
+    private long _taskRunId;
+    private IReadOnlyCollection<DragItemViewModel> _runningRows = [];
+    private string? _savedControllerName;
     public MaaProcessor Processor => _processorField;
-    public TimerModel TimerModel { get; private set; }
 
     public TaskQueueViewModel() : this(MaaProcessorManager.Instance.Current.InstanceId)
     {
@@ -51,78 +48,322 @@ public partial class TaskQueueViewModel : ViewModelBase
     public TaskQueueViewModel(string instanceId)
     {
         _processorField = new MaaProcessor(instanceId);
-        _currentConfiguration = ConfigurationManager.GetConfigNameForInstance(instanceId);
-        TimerModel = new TimerModel(this);
         _currentController = _processorField.InstanceConfiguration.GetValue(ConfigurationKeys.CurrentController, MaaControllerTypes.Adb, MaaControllerTypes.None, new UniversalEnumConverter<MaaControllerTypes>());
+        _savedControllerName = _processorField.InstanceConfiguration.GetValue(ConfigurationKeys.CurrentControllerName, string.Empty);
+        // 初始化为当前控制器类型，避免首次 AutoDetectDevice 时用 interface.json 覆盖用户已保存的配置
+        var hasSavedControllerSettings = new[]
+        {
+            ConfigurationKeys.AdbControlInputType,
+            ConfigurationKeys.AdbControlScreenCapType,
+            ConfigurationKeys.Win32ControlMouseType,
+            ConfigurationKeys.Win32ControlKeyboardType,
+            ConfigurationKeys.Win32ControlScreenCapType,
+            ConfigurationKeys.MacOSControlInputType,
+            ConfigurationKeys.MacOSControlScreenCapType,
+            ConfigurationKeys.GamepadControlScreenCapType,
+            ConfigurationKeys.GamepadType
+        }.Any(_processorField.InstanceConfiguration.ContainsKey);
+        // 已有用户配置时，启动阶段不使用 interface.json 覆盖；无配置时允许首次初始化。
+        _lastAppliedControllerSettingsKey = hasSavedControllerSettings
+            ? (_currentController, NormalizeControllerName(_savedControllerName))
+            : null;
+        // 提前从配置读取资源，避免 Initialize() 中 UpdateResourcesForController 以空字符串调用时
+        // 走 else 分支将第一个资源写入配置，覆盖用户已保存的资源选择
         _currentResource = _processorField.InstanceConfiguration.GetValue(ConfigurationKeys.Resource, string.Empty);
         _enableLiveView = _processorField.InstanceConfiguration.GetValue(ConfigurationKeys.EnableLiveView, true);
         _liveViewRefreshRate = _processorField.InstanceConfiguration.GetValue(ConfigurationKeys.LiveViewRefreshRate, 30.0);
-        
+
         // Initialize LiveView Timer
         _liveViewTimer = new System.Timers.Timer();
         _liveViewTimer.Elapsed += OnLiveViewTimerElapsed;
         UpdateLiveViewTimerInterval();
-        if (_enableLiveView)
-        {
-            _liveViewTimer.Start();
-        }
+        _liveViewTimer.Start();
 
-        IsRunning = _processorField.TaskQueue.Count > 0;
-        _processorField.TaskQueue.CountChanged += OnTaskQueueCountChanged;
-        
+        _taskRunElapsedTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(250)
+        };
+        _taskRunElapsedTimer.Tick += OnTaskRunElapsedTimerTick;
+
+        LanguageHelper.LanguageChanged += OnLanguageChanged;
+
         // Re-initialize with the correct processor since base constructor might have used Current
         Initialize();
-        EnsureRootViewModelSubscription();
     }
 
-    private void OnTaskQueueCountChanged(object? sender, ObservableQueue<MFATask>.CountChangedEventArgs e)
+    private string InstanceName => MaaProcessorManager.Instance.GetInstanceName(Processor.InstanceId);
+
+    private IDisposable BeginUiLogScope(string operation)
     {
-        DispatcherHelper.RunOnMainThread(() =>
+        return LoggerHelper.PushContext(
+            source: "UI",
+            operation: operation,
+            instanceId: Processor.InstanceId,
+            instanceName: InstanceName);
+    }
+
+    private void LogUiStateChange(string operation, string message)
+    {
+        using var _ = BeginUiLogScope(operation);
+        LoggerHelper.Info(message);
+    }
+
+    private void LogStartBlocked(string reason)
+    {
+        LoggerHelper.Warning($"操作被拒绝：{reason} | {DescribeCurrentSelection()}");
+    }
+
+    private static string DescribeAdbDeviceInfo(AdbDeviceInfo info)
+    {
+        var configLength = string.IsNullOrWhiteSpace(info.Config) ? 0 : info.Config.Length;
+        return $"name={info.Name}, serial={info.AdbSerial}, configLength={configLength}";
+    }
+
+    private string DescribeCurrentSelection()
+    {
+        var controller = OperatingSystem.IsAndroid()
+            ? $"ShizukuNative (interface={CurrentController})"
+            : CurrentController.ToString();
+        var resource = string.IsNullOrWhiteSpace(CurrentResource) ? "<none>" : CurrentResource;
+        var device = CurrentDevice switch
         {
-            IsRunning = e.NewValue > 0;
+            AdbDeviceInfo adb => $"{adb.Name} ({adb.AdbSerial})",
+            DesktopWindowInfo win => $"{win.Name} (0x{win.Handle.ToInt64():X})",
+            MacOSWindowInfo macOS => $"{macOS.Name} ({macOS.WindowId})",
+            WlRootsSocketInfo wlRoots => wlRoots.SocketPath,
+            null => "<none>",
+            _ => CurrentDevice.ToString() ?? "<unknown>"
+        };
+
+        return $"controller={controller}, resource={resource}, device={device}";
+    }
+
+    private string DescribeSelectedTasks()
+    {
+        var selectedTasks = TaskItemViewModels
+            .Where(task => !task.IsResourceOptionItem && (task.IsChecked || task.IsCheckedWithNull == null))
+            .Select(task => task.InterfaceItem?.Name ?? task.InterfaceItem?.Entry ?? "<unnamed>")
+            .ToList();
+
+        return $"selectedTasks={selectedTasks.Count} [{string.Join(", ", selectedTasks)}]";
+    }
+
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(Idle))]
+    private bool _isRunning;
+
+    public bool Idle => !IsRunning && !Processor.IsRecording && !Processor.IsChangingProfile;
+    public int RunTaskCount => _runningRows.Count;
+    public int FinishedRunTaskCount => _runningRows.Count(row => row.RunState is
+        TaskRunState.Succeeded or TaskRunState.Failed or TaskRunState.Skipped or TaskRunState.Stopped);
+
+    internal void RefreshOccupancy()
+    {
+        IsRunning = Processor.IsTaskRunActive;
+        OnPropertyChanged(nameof(Idle));
+    }
+
+    public long BeginTaskRun(IReadOnlyCollection<DragItemViewModel> tasks, bool retainCompletedStates = false,
+        IReadOnlyCollection<DragItemViewModel>? retainedCompletedTasks = null, bool standalone = false)
+    {
+        return DispatcherHelper.RunOnMainThread(() =>
+        {
+            var runId = Interlocked.Increment(ref _taskRunId);
+            _taskRunElapsedTimer.Stop();
+
+            _runningRows = tasks.Where(item => !item.IsResourceOptionItem).ToList();
+            foreach (var item in standalone ? _runningRows : TaskItemViewModels)
+            {
+                // 续跑时，上一轮已成功且本轮被跳过的任务保留完成徽标与耗时
+                if (retainCompletedStates
+                    && item.RunState == TaskRunState.Succeeded
+                    && retainedCompletedTasks?.Contains(item) == true)
+                {
+                    item.RunId = runId;
+                    continue;
+                }
+
+                item.RunId = runId;
+                item.RunState = TaskRunState.None;
+                item.RunElapsed = TimeSpan.Zero;
+                item.RunStartedAt = null;
+                item.CompletedRunCount = 0;
+                item.TotalRunCount = 0;
+                item.RunErrorMessage = null;
+            }
+
+            foreach (var item in tasks.Where(item => !item.IsResourceOptionItem))
+            {
+                item.RunId = runId;
+                item.RunState = TaskRunState.Queued;
+                item.TotalRunCount = item.InterfaceItem?.Repeatable == true
+                    ? item.InterfaceItem.RepeatCount ?? 1
+                    : 1;
+            }
+
+            NotifyRunCounts();
+            PublishPlatformRunProgress(runId, LangKeys.Running.ToLocalization());
+            return runId;
         });
     }
 
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(Idle))]
-    [NotifyPropertyChangedFor(nameof(IsResourceSelectionEnabled))]
-    [NotifyPropertyChangedFor(nameof(IsControllerSelectionEnabled))]
-    private bool _isRunning;
-
-    public bool Idle => !IsRunning;
-    public bool IsResourceSelectionEnabled => Idle;
-    public bool IsControllerSelectionEnabled
+    public void MarkTaskRunning(DragItemViewModel? item, long runId)
     {
-        get
+        UpdateTaskRunState(item, runId, task =>
         {
-            EnsureRootViewModelSubscription();
-            var lockController = Instances.IsResolved<RootViewModel>() && Instances.RootViewModel.LockController;
-            return Idle && !lockController;
-        }
+            if (task.RunState == TaskRunState.Running)
+                return;
+
+            task.RunState = TaskRunState.Running;
+            task.RunStartedAt = DateTimeOffset.UtcNow - task.RunElapsed;
+            _taskRunElapsedTimer.Start();
+            PublishPlatformRunProgress(runId, LangKeys.Running.ToLocalization());
+        });
     }
 
-    private bool _rootViewModelSubscribed;
-
-    private void EnsureRootViewModelSubscription()
+    public void MarkTaskIterationCompleted(DragItemViewModel? item, long runId)
     {
-        if (_rootViewModelSubscribed || !Instances.IsResolved<RootViewModel>())
+        UpdateTaskRunState(item, runId, task =>
+        {
+            task.CompletedRunCount++;
+            PublishPlatformRunProgress(runId, LangKeys.Running.ToLocalization());
+        });
+    }
+
+    public void MarkTaskSucceeded(DragItemViewModel? item, long runId)
+    {
+        CompleteTaskRun(item, runId, TaskRunState.Succeeded, null);
+    }
+
+    public void MarkTaskFailed(DragItemViewModel? item, long runId, string? errorMessage = null)
+    {
+        CompleteTaskRun(item, runId, TaskRunState.Failed, errorMessage);
+    }
+
+    public void MarkTaskStopped(DragItemViewModel? item, long runId)
+    {
+        CompleteTaskRun(item, runId, TaskRunState.Stopped, null);
+    }
+
+    public void FinalizeTaskRun(long runId)
+    {
+        DispatcherHelper.RunOnMainThread(() =>
+        {
+            if (runId != Volatile.Read(ref _taskRunId)) return;
+            foreach (var item in _runningRows)
+            {
+                if (item.RunState == TaskRunState.Queued)
+                    item.RunState = TaskRunState.Skipped;
+                else if (item.RunState == TaskRunState.Running)
+                    CompleteTaskRunCore(item, TaskRunState.Stopped, null);
+            }
+
+            StopTaskRunElapsedTimerIfIdle();
+            NotifyRunCounts();
+            PlatformRunProgress.Stop?.Invoke(Processor.InstanceId);
+        });
+    }
+
+    private void PublishPlatformRunProgress(long runId, string state)
+    {
+        if (!OperatingSystem.IsAndroid() || runId <= 0)
+            return;
+        var runTasks = _runningRows;
+        var completed = runTasks.Count(item => item.RunState is
+            TaskRunState.Succeeded or TaskRunState.Failed or TaskRunState.Stopped or TaskRunState.Skipped);
+        var current = runTasks.FirstOrDefault(item => item.RunState == TaskRunState.Running);
+        var currentName = current?.InterfaceItem?.Name ?? current?.Name ?? CurrentTaskName ?? string.Empty;
+        PlatformRunProgress.Update?.Invoke(new RunProgressSnapshot(
+            Processor.InstanceId,
+            MaaProcessor.Interface?.Name ?? "MFA",
+            state,
+            LanguageHelper.GetLocalizedString(currentName),
+            completed,
+            runTasks.Count,
+            runTasks.Count == 0));
+    }
+
+    private void CompleteTaskRun(DragItemViewModel? item, long runId, TaskRunState state, string? errorMessage)
+    {
+        UpdateTaskRunState(item, runId, task =>
+        {
+            CompleteTaskRunCore(task, state, errorMessage);
+            StopTaskRunElapsedTimerIfIdle();
+            NotifyRunCounts();
+            PublishPlatformRunProgress(runId, LangKeys.Running.ToLocalization());
+        });
+    }
+
+    private static void CompleteTaskRunCore(DragItemViewModel item, TaskRunState state, string? errorMessage)
+    {
+        if (item.RunStartedAt is { } startedAt)
+            item.RunElapsed = DateTimeOffset.UtcNow - startedAt;
+
+        item.RunStartedAt = null;
+        item.RunCompletedAt = state is TaskRunState.Succeeded or TaskRunState.Failed or TaskRunState.Stopped
+            ? DateTimeOffset.UtcNow
+            : null;
+        item.RunErrorMessage = errorMessage;
+        item.RunState = state;
+    }
+
+    private void UpdateTaskRunState(DragItemViewModel? item, long runId, Action<DragItemViewModel> update)
+    {
+        if (item == null)
             return;
 
-        Instances.RootViewModel.PropertyChanged += OnRootViewModelPropertyChanged;
-        _rootViewModelSubscribed = true;
+        DispatcherHelper.RunOnMainThread(() =>
+        {
+            if (item.RunId == runId && runId == Volatile.Read(ref _taskRunId))
+                update(item);
+        });
     }
 
-    private void OnRootViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    private void OnTaskRunElapsedTimerTick(object? sender, EventArgs e)
     {
-        if (e.PropertyName == nameof(RootViewModel.LockController))
+        var now = DateTimeOffset.UtcNow;
+        var hasRunningTask = false;
+        foreach (var item in _runningRows)
         {
-            OnPropertyChanged(nameof(IsControllerSelectionEnabled));
+            if (item.RunState != TaskRunState.Running || item.RunStartedAt is not { } startedAt)
+                continue;
+
+            item.RunElapsed = now - startedAt;
+            hasRunningTask = true;
         }
+
+        if (!hasRunningTask)
+            _taskRunElapsedTimer.Stop();
+    }
+
+    private void StopTaskRunElapsedTimerIfIdle()
+    {
+        if (_runningRows.All(item => item.RunState != TaskRunState.Running))
+            _taskRunElapsedTimer.Stop();
+    }
+
+    private void NotifyRunCounts()
+    {
+        OnPropertyChanged(nameof(RunTaskCount));
+        OnPropertyChanged(nameof(FinishedRunTaskCount));
     }
 
     [ObservableProperty] private bool _isCompactMode = false;
 
     private bool _isSyncing = false;
+
+    /// <summary>
+    /// 标记当前 CurrentDevice 变更是否为程序内部触发（刷新/配置加载等），
+    /// 为 false 时表示用户通过 ComboBox 手动选择设备
+    /// </summary>
+    private bool _suppressAutoConnect = false;
+    private bool _lockCurrentAdbSelectionDuringRecovery = false;
+    private bool _suppressDeviceSelectionToast = false;
+
+    /// <summary>
+    /// 记录已应用过 interface.json 控制器设置的控制器类型和名称，
+    /// 避免每次刷新设备时都用 interface.json 的值覆盖用户配置
+    /// </summary>
+    private (MaaControllerTypes Type, string? Name)? _lastAppliedControllerSettingsKey;
 
     // 竖屏模式下的设置弹窗状态
     [ObservableProperty] private bool _isSettingsPopupOpen = false;
@@ -160,9 +401,26 @@ public partial class TaskQueueViewModel : ViewModelBase
 
     partial void OnSelectedControllerChanged(MaaInterface.MaaResourceController? value)
     {
-        if (value != null && value.ControllerType != CurrentController)
+        if (value == null) return;
+
+        var nameChanged = !string.Equals(NormalizeControllerName(_savedControllerName),
+            NormalizeControllerName(value.Name), StringComparison.OrdinalIgnoreCase);
+        // Before ReadInterface, the default list is only a temporary UI selection.
+        // Keep the saved identity in memory as well as on disk for the real catalogue.
+        if (MaaProcessor.Interface != null)
+        {
+            _savedControllerName = value.Name;
+            Processor.InstanceConfiguration.SetValue(ConfigurationKeys.CurrentControllerName, value.Name ?? string.Empty);
+        }
+
+        if (value.ControllerType != CurrentController)
         {
             CurrentController = value.ControllerType;
+        }
+        else if (!_isSyncing && MaaProcessor.Interface != null && nameChanged)
+        {
+            // A different named controller can use the same backend with different settings.
+            HandleControllerChanged(value.ControllerType);
         }
     }
 
@@ -171,56 +429,84 @@ public partial class TaskQueueViewModel : ViewModelBase
     /// </summary>
     public string? GetCurrentControllerName()
     {
-        return TaskLoader.GetControllerName(CurrentController, MaaProcessor.Interface);
+        if (MaaProcessor.Interface == null)
+            return NormalizeControllerName(_savedControllerName) ?? SelectedController?.Name;
+
+        return GetSelectedControllerDefinition(CurrentController)?.Name
+            ?? MaaInterfaceActivationHelper.ResolveControllerDefinition(
+                ControllerOptions, CurrentController, _savedControllerName)?.Name;
     }
 
-    public void UpdateResourcesForController(string? targetResource = null) => DispatcherHelper.RunOnMainThread(() =>
+    public void UpdateResourcesForController(string? targetResource = null, bool controllerChanged = false)
     {
         try
         {
-            var maaInterface = MaaProcessor.Interface;
-            if (maaInterface == null)
+            if (MaaProcessor.Interface == null)
             {
-                LoggerHelper.Warning("MaaProcessor.Interface is not initialized yet.");
-                CurrentResources = [];
-                UpdateResourceOptionItem(null);
+                LoggerHelper.Warning("界面资源接口尚未初始化完成。");
+                // Android 上 Interface 可能在页面初始化后短暂尚未就绪。
+                // 保留已有列表，避免下拉框仍显示旧值但启动校验认为没有选择资源。
                 return;
             }
 
-            var allResources = maaInterface.Resources.Values.ToList();
+            var allResources = MaaProcessor.Interface.Resources.Values.ToList();
             if (allResources.Count == 0)
             {
-                 allResources = [ new() { Name = "Default", Path = [MaaProcessor.ResourceBase] } ];
+                allResources =
+                [
+                    new()
+                    {
+                        Name = "Default",
+                        Path = [MaaProcessor.ResourceBase]
+                    }
+                ];
             }
 
             var currentControllerName = GetCurrentControllerName();
             var filteredResources = TaskLoader.FilterResourcesByController(allResources, currentControllerName);
-            
+
             foreach (var resource in filteredResources)
             {
                 resource.InitializeDisplayName();
             }
-            
-            var resourceToSelect = targetResource ?? CurrentResource;
-            CurrentResources = new ObservableCollection<MaaInterface.MaaInterfaceResource>(filteredResources);
-            if (!string.IsNullOrWhiteSpace(resourceToSelect))
-            {
-                resourceToSelect = NormalizeResourceName(resourceToSelect);
-            }
-            
-            if (string.IsNullOrWhiteSpace(resourceToSelect) || CurrentResources.All(r => r.Name != resourceToSelect))
-                resourceToSelect = CurrentResources.FirstOrDefault()?.Name ?? "Default";
 
-            if (CurrentResource == resourceToSelect)
-                UpdateResourceOptionItem(CurrentResources.FirstOrDefault(r => r.Name == resourceToSelect));
-            else
-                CurrentResource = resourceToSelect;
+            var resourceToSelect = targetResource ?? CurrentResource;
+            var nextResources = new ObservableCollection<MaaInterface.MaaInterfaceResource>(filteredResources);
+            var matchedResource = nextResources.FirstOrDefault(r =>
+                string.Equals(r.Name?.Trim(), resourceToSelect?.Trim(), StringComparison.OrdinalIgnoreCase));
+            var resolvedResource = matchedResource?.Name ?? nextResources.FirstOrDefault()?.Name ?? "Default";
+
+            DispatcherHelper.RunOnMainThread(() =>
+            {
+                var resourceUnchanged = string.Equals(CurrentResource, resolvedResource, StringComparison.Ordinal);
+                _isRefreshingResourceSelection = true;
+                _isChangingControllerResource = controllerChanged;
+                _pendingResourceSelection = resolvedResource;
+                try
+                {
+                    CurrentResources = nextResources;
+                    CurrentResource = resolvedResource;
+                }
+                finally
+                {
+                    _isRefreshingResourceSelection = false;
+                    _isChangingControllerResource = false;
+                    _pendingResourceSelection = null;
+                }
+
+                if (!string.Equals(CurrentResource, resolvedResource, StringComparison.Ordinal))
+                {
+                    CurrentResource = resolvedResource;
+                }
+                if (controllerChanged && resourceUnchanged)
+                    UpdateTasksForResource(CurrentResource);
+            });
         }
         catch (Exception ex)
         {
-            LoggerHelper.Error($"UpdateResourcesForController failed: {ex}");
+            LoggerHelper.Error($"按控制器刷新资源列表失败：原因={ex.Message}", ex);
         }
-    });
+    }
 
 
     /// <summary>
@@ -231,6 +517,7 @@ public partial class TaskQueueViewModel : ViewModelBase
     {
         try
         {
+            ObservableCollection<MaaInterface.MaaResourceController> nextControllerOptions;
             var controllers = MaaProcessor.Interface?.Controller;
             if (controllers is { Count: > 0 })
             {
@@ -245,40 +532,41 @@ public partial class TaskQueueViewModel : ViewModelBase
                     {
                         controller.InitializeDisplayName();
                     }
-                    ControllerOptions = new ObservableCollection<MaaInterface.MaaResourceController>(filteredControllers);
+                    nextControllerOptions = new ObservableCollection<MaaInterface.MaaResourceController>(filteredControllers);
                 }
                 else
                 {
                     // 过滤后为空则使用默认控制器
                     var defaultControllers = CreateDefaultControllers();
-                    ControllerOptions = new ObservableCollection<MaaInterface.MaaResourceController>(defaultControllers);
+                    nextControllerOptions = new ObservableCollection<MaaInterface.MaaResourceController>(defaultControllers);
                 }
             }
             else
             {
                 // 使用默认的Adb和Win32控制器
                 var defaultControllers = CreateDefaultControllers();
-                ControllerOptions = new ObservableCollection<MaaInterface.MaaResourceController>(defaultControllers);
+                nextControllerOptions = new ObservableCollection<MaaInterface.MaaResourceController>(defaultControllers);
             }
 
-            // 根据当前控制器类型选择对应的控制器
-            // 使用 PostOnMainThread 延迟设置 SelectedController，确保 ComboBox 已完成 ItemsSource 更新
-            var targetController = ControllerOptions.FirstOrDefault(c => c.ControllerType == CurrentController)
-                ?? ControllerOptions.FirstOrDefault();
-            DispatcherHelper.PostOnMainThread(() =>
+            DispatcherHelper.RunOnMainThread(() =>
             {
+                ControllerOptions = nextControllerOptions;
+
+                var targetController = ResolveTargetController(CurrentController);
                 SelectedController = targetController;
+                _isSyncing = false;
             });
         }
         catch (Exception e)
         {
-            LoggerHelper.Error(e);
+            LoggerHelper.Error($"初始化控制器选项失败：控制器={CurrentController}，原因={e.Message}", e);
             // 出错时使用默认控制器
             var defaultControllers = CreateDefaultControllers();
-            ControllerOptions = new ObservableCollection<MaaInterface.MaaResourceController>(defaultControllers);
-            DispatcherHelper.PostOnMainThread(() =>
+            DispatcherHelper.RunOnMainThread(() =>
             {
+                ControllerOptions = new ObservableCollection<MaaInterface.MaaResourceController>(defaultControllers);
                 SelectedController = ControllerOptions.FirstOrDefault();
+                _isSyncing = false;
             });
         }
     }
@@ -298,6 +586,12 @@ public partial class TaskQueueViewModel : ViewModelBase
 
         if (type.Contains("playcover", StringComparison.OrdinalIgnoreCase))
             return OperatingSystem.IsMacOS();
+
+        if (type.Contains("macos", StringComparison.OrdinalIgnoreCase))
+            return OperatingSystem.IsMacOS();
+
+        if (type.Contains("wlroots", StringComparison.OrdinalIgnoreCase))
+            return OperatingSystem.IsLinux();
 
         return true;
     }
@@ -341,6 +635,24 @@ public partial class TaskQueueViewModel : ViewModelBase
             };
             playCoverController.InitializeDisplayName();
             controllers.Add(playCoverController);
+
+            var macOSController = new MaaInterface.MaaResourceController
+            {
+                Name = "MacOS",
+                Type = MaaControllerTypes.MacOS.ToJsonKey()
+            };
+            macOSController.InitializeDisplayName();
+            controllers.Add(macOSController);
+        }
+        if (OperatingSystem.IsLinux())
+        {
+            var wlRootsController = new MaaInterface.MaaResourceController
+            {
+                Name = "WlRoots",
+                Type = MaaControllerTypes.WlRoots.ToJsonKey()
+            };
+            wlRootsController.InitializeDisplayName();
+            controllers.Add(wlRootsController);
         }
         return controllers;
     }
@@ -353,53 +665,12 @@ public partial class TaskQueueViewModel : ViewModelBase
             _isSyncing = true;
             InitializeControllerOptions();
             UpdateResourcesForController(CurrentResource);
-            if (CurrentController == MaaControllerTypes.PlayCover)
-            {
-                TryReadPlayCoverConfig();
-            }
-            TryReadAdbDeviceFromConfig(inTask: false, refresh: false, allowAutoDetect: false);
         }
         catch (Exception e)
         {
-            LoggerHelper.Error(e);
+            LoggerHelper.Error($"同步控制器与资源状态失败：控制器={CurrentController}，资源={CurrentResource}，原因={e.Message}", e);
+            _isSyncing = false;
         }
-        finally
-        {
-            DispatcherHelper.PostOnMainThread(() => _isSyncing = false);
-        }
-    }
-
-    public void ReloadInstanceRuntime(bool allowAutoDetect = true)
-    {
-        if (_processorField == null) return;
-        try
-        {
-            _isSyncing = true;
-            CurrentController = _processorField.InstanceConfiguration.GetValue(
-                ConfigurationKeys.CurrentController,
-                MaaControllerTypes.Adb,
-                MaaControllerTypes.None,
-                new UniversalEnumConverter<MaaControllerTypes>());
-            EnableLiveView = _processorField.InstanceConfiguration.GetValue(ConfigurationKeys.EnableLiveView, true);
-            LiveViewRefreshRate = _processorField.InstanceConfiguration.GetValue(ConfigurationKeys.LiveViewRefreshRate, 30.0);
-        }
-        catch (Exception e)
-        {
-            LoggerHelper.Error(e);
-        }
-        finally
-        {
-            DispatcherHelper.PostOnMainThread(() => _isSyncing = false);
-        }
-
-        InitializeControllerOptions();
-        var targetResource = _processorField.InstanceConfiguration.GetValue(ConfigurationKeys.Resource, string.Empty);
-        UpdateResourcesForController(targetResource);
-        if (CurrentController == MaaControllerTypes.PlayCover)
-        {
-            TryReadPlayCoverConfig();
-        }
-        TryReadAdbDeviceFromConfig(inTask: false, refresh: false, allowAutoDetect: allowAutoDetect);
     }
 
 
@@ -417,16 +688,6 @@ public partial class TaskQueueViewModel : ViewModelBase
 
     [ObservableProperty] private ObservableCollection<DragItemViewModel> _taskItemViewModels = [];
 
-    partial void OnTaskItemViewModelsChanged(ObservableCollection<DragItemViewModel> value)
-    {
-        if (_isSyncing || ConfigurationManager.IsSwitchingForInstance(Processor.InstanceId))
-        {
-            return;
-        }
-
-        Processor.InstanceConfiguration.SetValue(ConfigurationKeys.TaskItems, value.ToList().Select(model => model.InterfaceItem));
-    }
-
     [RelayCommand]
     private void Toggle()
     {
@@ -436,33 +697,44 @@ public partial class TaskQueueViewModel : ViewModelBase
             StartTask();
     }
 
-    public void StartTask()
+    public void StartTask() => TryStartTasks();
+
+    internal bool TryStartCopilot(DragItemViewModel row) => TryStartTasks(row);
+
+    private bool TryStartTasks(DragItemViewModel? standalone = null)
     {
-        if (IsRunning)
+        using var _ = BeginUiLogScope("StartTask");
+        LoggerHelper.UserAction("启动任务", $"{DescribeCurrentSelection()}, {Processor.DescribeAdbConnectionTarget()}, {DescribeSelectedTasks()}",
+            operation: "StartTask", instanceId: Processor.InstanceId, instanceName: InstanceName);
+
+        if (Processor.IsOccupied)
         {
             ToastHelper.Warn(LangKeys.ConfirmExitTitle.ToLocalization());
             LoggerHelper.Warning(LangKeys.ConfirmExitTitle.ToLocalization());
-            return;
+            return false;
         }
 
-        if (CurrentResources.Count == 0 || string.IsNullOrWhiteSpace(CurrentResource) || CurrentResources.All(r => r.Name != CurrentResource))
+        if (CurrentResources.Count == 0 || string.IsNullOrWhiteSpace(CurrentResource)
+            || CurrentResources.All(r => !string.Equals(r.Name?.Trim(), CurrentResource.Trim(), StringComparison.OrdinalIgnoreCase)))
         {
-            ToastHelper.Warn(LangKeys.CannotStart.ToLocalization(), "ResourceNotSelected".ToLocalization());
-            LoggerHelper.Warning(LangKeys.CannotStart.ToLocalization());
-            return;
+            ToastHelper.Warn(LangKeys.CannotStart.ToLocalization(), LangKeys.ResourceNotSelected.ToLocalization());
+            LogStartBlocked("启动任务被拒绝：未选择有效资源");
+            return false;
         }
 
         var beforeTask = Processor.InstanceConfiguration.GetValue(ConfigurationKeys.BeforeTask, "None");
         var skipDeviceCheck = beforeTask.Contains("StartupSoftware", StringComparison.OrdinalIgnoreCase)
-            || Instances.ConnectSettingsUserControlModel.AutoDetectOnConnectionFailed;
+            || Processor.InstanceConfiguration.GetValue(ConfigurationKeys.AutoDetectOnConnectionFailed, true)
+            || HasApplicablePreTask()
+            || PlatformControllerFactory.CanInitializeWithoutDevice;
 
         if (!skipDeviceCheck)
         {
             if (CurrentController != MaaControllerTypes.PlayCover && CurrentDevice == null)
             {
-                ToastHelper.Warn(LangKeys.CannotStart.ToLocalization(), "DeviceNotSelected".ToLocalization());
-                LoggerHelper.Warning(LangKeys.CannotStart.ToLocalization());
-                return;
+                ToastHelper.Warn(LangKeys.CannotStart.ToLocalization(), LangKeys.DeviceNotSelected.ToLocalization());
+                LogStartBlocked("启动任务被拒绝：未选择连接目标");
+                return false;
             }
 
             if (CurrentController == MaaControllerTypes.Adb
@@ -470,8 +742,8 @@ public partial class TaskQueueViewModel : ViewModelBase
                 && string.IsNullOrWhiteSpace(adbInfo.AdbSerial))
             {
                 ToastHelper.Warn(LangKeys.CannotStart.ToLocalization(), LangKeys.AdbAddressEmpty.ToLocalization());
-                LoggerHelper.Warning(LangKeys.CannotStart.ToLocalization());
-                return;
+                LogStartBlocked("启动任务被拒绝：ADB 序列号为空");
+                return false;
             }
         }
 
@@ -479,11 +751,56 @@ public partial class TaskQueueViewModel : ViewModelBase
             && string.IsNullOrWhiteSpace(Processor.Config.PlayCover.PlayCoverAddress))
         {
             ToastHelper.Warn(LangKeys.CannotStart.ToLocalization(), LangKeys.PlayCoverAddressEmpty.ToLocalization());
-            LoggerHelper.Warning(LangKeys.CannotStart.ToLocalization());
-            return;
+            LogStartBlocked("启动任务被拒绝：PlayCover 地址为空");
+            return false;
         }
 
-        Processor.Start();
+        // 验证所有已勾选任务的 input 选项
+        var failedTasks = new List<string>();
+        var hasSharedValidationError = false;
+        var rows = standalone == null ? TaskItemViewModels.AsEnumerable()
+            : TaskItemViewModels.Where(row => row.IsResourceOptionItem).Append(standalone);
+        foreach (var task in rows)
+        {
+            task.HasValidationError = false;
+            if (!task.IsChecked || !task.IsTaskSupported) continue;
+
+            var options = task.IsResourceOptionItem
+                ? task.ResourceItem?.SelectOptions
+                : task.InterfaceItem?.Option;
+            if (options == null) continue;
+
+            // 校验读当前取值，没有用户值的项按资源默认校验，不再把默认值写进选项。
+            var error = ValidateOptionsRecursive(options);
+            if (error != null)
+            {
+                task.HasValidationError = true;
+                failedTasks.Add(LangKeys.TaskStartValidationFailure.ToLocalizationFormatted(false, task.Name, error));
+                hasSharedValidationError |= task.IsResourceOptionItem;
+            }
+        }
+
+        if (failedTasks.Count > 0)
+        {
+            ToastHelper.Warn(LangKeys.Tip.ToLocalization(), string.Join("\n", failedTasks));
+            if (hasSharedValidationError || standalone != null) return false;
+        }
+
+        if (PlatformControllerFactory.CanInitializeWithoutDevice && Processor.MaaTasker?.Controller == null)
+            LoggerHelper.Info("平台控制器尚未初始化，将在任务启动时自动创建。");
+
+        return standalone == null ? Processor.StartQueue() : Processor.StartIndependent(standalone);
+    }
+
+    private bool HasApplicablePreTask()
+    {
+        var controllerName = GetCurrentControllerName();
+        var resourceName = CurrentResource;
+        return MaaProcessor.Interface?.PreTask?.Any(preTask =>
+            (preTask.Controller is not { Count: > 0 }
+             || preTask.Controller.Any(name => string.Equals(name, controllerName, StringComparison.OrdinalIgnoreCase)))
+            && (preTask.Resource is not { Count: > 0 }
+                || preTask.Resource.Any(name => string.Equals(name, resourceName, StringComparison.OrdinalIgnoreCase)))) == true;
     }
 
     public void StopTask(Action? action = null)
@@ -491,44 +808,450 @@ public partial class TaskQueueViewModel : ViewModelBase
         Processor.Stop(MFATask.MFATaskStatus.STOPPED, action: action);
     }
 
+    private string? ValidateOptionsRecursive(IEnumerable<MaaInterface.MaaInterfaceSelectOption> options)
+    {
+        if (MaaProcessor.Interface?.Option == null) return null;
+        var controllerName = GetCurrentControllerName();
+        OptionSelection.ValidateActive(MaaProcessor.Interface.Option, options, out var error,
+            definition => MaaInterfaceActivationHelper.IsOptionApplicable(
+                MaaProcessor.Interface, definition, controllerName, CurrentResource),
+            (definition, selection) =>
+            {
+                if (!definition.IsInput) return null;
+                var result = definition.ValidateAllInputs(selection.Data);
+                return result.IsValid ? null : result.ErrorMessage;
+            });
+        return error;
+    }
+
+    private static void PrepareOptions(IEnumerable<MaaInterface.MaaInterfaceSelectOption>? options,
+        MaaInterface? @interface)
+    {
+        if (options == null) return;
+
+        foreach (var option in options)
+        {
+            TaskLoader.PrepareOption(@interface, option);
+        }
+    }
+
     [RelayCommand]
     private void SelectAll()
     {
-        foreach (var task in TaskItemViewModels)
-            task.IsChecked = true;
+        using var _ = BeginUiLogScope("SelectAllTasks");
+        ApplyTaskCheckState(true);
+        LoggerHelper.UserAction("全选任务", $"taskCount={TaskItemViewModels.Count}",
+            operation: "SelectAllTasks", instanceId: Processor.InstanceId, instanceName: InstanceName);
     }
 
     [RelayCommand]
     private void SelectNone()
     {
-        foreach (var task in TaskItemViewModels)
-            task.IsChecked = false;
+        using var _ = BeginUiLogScope("SelectNoneTasks");
+        ApplyTaskCheckState(false);
+        LoggerHelper.UserAction("取消全选任务", $"taskCount={TaskItemViewModels.Count}",
+            operation: "SelectNoneTasks", instanceId: Processor.InstanceId, instanceName: InstanceName);
     }
 
     [RelayCommand]
     private void AddTask()
     {
-        Instances.DialogManager.CreateDialog().WithTitle(LangKeys.AdbEditor.ToLocalization()).WithViewModel(dialog => new AddTaskDialogViewModel(dialog, Processor.TasksSource)).TryShow();
+        using var _ = BeginUiLogScope("OpenAddTaskDialog");
+        LoggerHelper.UserAction("打开添加任务对话框", DescribeCurrentSelection(),
+            operation: "OpenAddTaskDialog", instanceId: Processor.InstanceId, instanceName: InstanceName);
+        Instances.DialogManager.CreateDialog().WithTitle(LangKeys.AdbEditor.ToLocalization()).WithViewModel(dialog => new AddTaskDialogViewModel(dialog, Processor.TasksSource, this)).TryShow();
+    }
+
+    /// <summary>
+    /// 当前 interface 中定义的预设列表（可观察，Interface 变更时通过 RefreshPresets 刷新）
+    /// </summary>
+    [ObservableProperty] private List<MaaInterface.MaaInterfacePreset>? _presets;
+
+    private List<MaaInterface.MaaInterfacePreset>? _appliedPresets;
+
+    /// <summary>
+    /// 是否有可用的预设（可观察，Interface 变更时通过 RefreshPresets 刷新）
+    /// </summary>
+    [ObservableProperty] private bool _hasPresets;
+
+    /// <summary>
+    /// 刷新预设列表（在 MaaProcessor.Interface 变更后调用）
+    /// </summary>
+    public void RefreshPresets()
+    {
+        var controllerName = GetCurrentControllerName();
+        var resourceName = CurrentResource;
+        var presets = MaaProcessor.Interface?.Preset?
+            .Where(preset => preset.IsApplicableTo(controllerName, resourceName))
+            .ToList();
+        _appliedPresets?.ForEach(p => p.UnsubscribeLanguage());
+        Presets = presets;
+        presets?.ForEach(p =>
+        {
+            p.InitializeDisplayName();
+        });
+        HasPresets = presets is { Count: > 0 };
+        _appliedPresets = presets;
+        OnPropertyChanged(nameof(ResetTasksTip));
+    }
+
+    [RelayCommand]
+    private void ApplyPreset(MaaInterface.MaaInterfacePreset preset)
+    {
+        if (preset?.Task == null) return;
+        using var _ = BeginUiLogScope("ApplyPreset");
+        LoggerHelper.UserAction("应用预设",
+            $"preset={preset.DisplayName ?? preset.Name}, taskCount={preset.Task.Count}",
+            operation: "ApplyPreset",
+            instanceId: Processor.InstanceId,
+            instanceName: InstanceName);
+
+        if (TryApplyTaskEdit(BuildPresetCandidate(preset), resetHistory: true, setPreset: true, presetKey: preset.Name))
+            OnPropertyChanged(nameof(ResetTasksTip));
+    }
+
+    /// <summary>
+    /// 按预设的当前版本构造任务队列，应用预设与按预设重置共用。
+    /// 预设没给的选项值不写，读取时跟随当前默认。
+    /// </summary>
+    private List<DragItemViewModel> BuildPresetCandidate(MaaInterface.MaaInterfacePreset preset)
+    {
+        // 1. 根据预设中的任务列表重建任务顺序与数量：
+        //    - 只保留预设中出现的任务（例如：默认 ABCD，预设只有 AB，则应用后只显示 AB 两个任务）
+        //    - 保留全局资源设置项（IsResourceOptionItem）
+        //    - 保留特殊任务（例如倒计时、自定义系统通知等）
+        var resourceOptionItems = TaskItemViewModels
+            .Where(t => t.IsResourceOptionItem)
+            .ToList();
+
+        var specialTasks = TaskItemViewModels
+            .Where(t => !string.IsNullOrWhiteSpace(t.InterfaceItem?.Entry)
+                && ViewModels.UsersControls.Settings.AddTaskDialogViewModel.SpecialActionNames.Contains(t.InterfaceItem.Entry!))
+            .ToList();
+
+        // 使用 TasksSource 作为模板，保证从 interface 原始定义克隆任务。
+        // 这里按名称保留模板源，但应用时必须按预设项出现顺序逐个克隆，
+        // 不能再按名称回查，否则同名任务（例如多个“自动出征”）会全部落到第一项上。
+        var templateDict = TaskEditing.Templates()
+            .Where(t => !string.IsNullOrEmpty(t.InterfaceItem?.Name))
+            .GroupBy(t => t.InterfaceItem!.Name!)
+            .ToDictionary(g => g.Key, g => g.First());
+
+        var presetTaskBindings = new List<(MaaInterface.MaaInterfacePresetTask PresetTask, DragItemViewModel DragItem)>();
+
+        var candidate = new List<DragItemViewModel>();
+
+        // 先恢复资源选项项（保持原有顺序）
+        foreach (var item in resourceOptionItems)
+            candidate.Add(item);
+
+        // 再按预设顺序添加任务项，并记录“预设项 -> 新克隆任务项”的一一映射
+        foreach (var presetTask in (preset.Task ?? []).Where(t => !string.IsNullOrEmpty(t.Name)))
+        {
+            if (!templateDict.TryGetValue(presetTask.Name!, out var templateVm)) continue;
+
+            var cloned = templateVm.Clone();
+            cloned.OwnerViewModel = null;
+            candidate.Add(cloned);
+            presetTaskBindings.Add((presetTask, cloned));
+        }
+
+        // 最后把特殊任务放到列表末尾
+        foreach (var special in specialTasks)
+            candidate.Add(special);
+
+        foreach (var (presetTask, dragItem) in presetTaskBindings)
+        {
+            if (!string.IsNullOrWhiteSpace(presetTask.Label) && dragItem.InterfaceItem != null)
+            {
+                dragItem.InterfaceItem.Remark = presetTask.Label;
+                dragItem.RefreshDisplayName();
+            }
+
+            // 设置勾选状态
+            // PI v2.3.0: preset.task.enabled 可选且默认 true；应用 preset 时它覆盖 task.default_check。
+            dragItem.IsCheckedWithNull = presetTask.Enabled ?? true;
+
+            // 设置选项值
+            if (presetTask.Option != null && dragItem.InterfaceItem?.Option != null)
+            {
+                foreach (var (optionName, optionValue) in presetTask.Option)
+                {
+                    // 先在顶级 Option 中按名称查找
+                    var selectOption = dragItem.InterfaceItem.Option.FirstOrDefault(o => o.Name == optionName);
+
+                    // 如果不是顶级选项，尝试作为子选项处理：
+                    // 递归在 option 树里查找/创建目标子选项，支持多级嵌套子选项。
+                    if (selectOption == null)
+                    {
+                        selectOption = FindOrCreateNestedPresetOption(dragItem.InterfaceItem.Option, optionName, presetTask.Name);
+                    }
+
+                    if (selectOption == null) continue;
+
+                    if (TaskEditing.Interface()?.Option?.TryGetValue(optionName, out var interfaceOption) != true) continue;
+
+                    if (interfaceOption.IsCheckbox)
+                    {
+                        // checkbox: string[] → SelectedCases
+                        if (optionValue.Type == Newtonsoft.Json.Linq.JTokenType.Array)
+                        {
+                            selectOption.SelectedCases = optionValue.ToObject<List<string>>() ?? new List<string>();
+                        }
+                        else if (optionValue.Type == Newtonsoft.Json.Linq.JTokenType.String)
+                        {
+                            selectOption.SelectedCases = new List<string> { optionValue.Value<string>() ?? string.Empty };
+                        }
+                    }
+                    else if (interfaceOption.IsInput)
+                    {
+                        // input: Dictionary<string, string> → Data
+                        // 单输入项同时支持字符串简写："选项名": "值"
+                        if (optionValue is Newtonsoft.Json.Linq.JObject jObj)
+                        {
+                            selectOption.Data ??= new Dictionary<string, string?>();
+                            foreach (var prop in jObj.Properties())
+                                if (interfaceOption.Inputs?.Any(input => input.Name == prop.Name && input.IsPassword) != true)
+                                    selectOption.Data[prop.Name] = prop.Value.Value<string>();
+
+                            RefreshPresetOptionRuntimeState(selectOption);
+                        }
+                        else if (interfaceOption.Inputs is { Count: 1 } singleInputs)
+                        {
+                            var inputName = singleInputs[0].Name;
+                            if (!singleInputs[0].IsPassword && !string.IsNullOrWhiteSpace(inputName))
+                            {
+                                selectOption.Data ??= new Dictionary<string, string?>();
+                                var inputValue = optionValue.Type == JTokenType.String
+                                    ? optionValue.Value<string>()
+                                    : optionValue.ToString(Formatting.None);
+                                selectOption.Data[inputName] = inputValue;
+                                RefreshPresetOptionRuntimeState(selectOption);
+                            }
+                        }
+                    }
+                    else if (optionValue.Type == Newtonsoft.Json.Linq.JTokenType.Object)
+                    {
+                        // 支持完整的选项对象结构（含子选项），例如：
+                        // { "index": 1, "selected_cases": [...], "data": {...}, "sub_options": [...] }
+                        var fullOption = optionValue.ToObject<MaaInterface.MaaInterfaceSelectOption>();
+                        if (fullOption != null)
+                        {
+                            selectOption.CopySelectionFrom(fullOption);
+                            selectOption.SelectedCases = fullOption.SelectedCases;
+                            selectOption.Data = fullOption.Data;
+                            selectOption.SubOptions = fullOption.SubOptions;
+                            RefreshPresetOptionRuntimeState(selectOption);
+                        }
+                    }
+                    else
+                    {
+                        // select/switch: string (case.name) → Index
+                        var caseName = optionValue.Value<string>();
+                        if (caseName != null && interfaceOption.Cases != null)
+                        {
+                            var idx = interfaceOption.Cases.FindIndex(c => c.Name == caseName);
+                            if (idx >= 0) OptionSelection.SelectIndex(interfaceOption, selectOption, idx);
+                        }
+                    }
+                }
+
+                // 切换 EnableSetting 强制重建选项控件（TaskOptionGenerator 是命令式创建，非数据绑定）
+                if (dragItem.EnableSetting)
+                {
+                    dragItem.EnableSetting = false;
+                    dragItem.EnableSetting = true;
+                }
+            }
+        }
+
+        return candidate;
+    }
+
+    /// <summary>preset 写入后重建运行时缓存；preset 没给的值不补，读取时跟随当前默认。</summary>
+    private void RefreshPresetOptionRuntimeState(MaaInterface.MaaInterfaceSelectOption option)
+    {
+        if (string.IsNullOrWhiteSpace(option.Name)) return;
+        if (TaskEditing.Interface()?.Option?.TryGetValue(option.Name, out var interfaceOption) != true) return;
+
+        if (interfaceOption.IsInput && interfaceOption.PipelineOverride != null)
+            option.PipelineOverride = interfaceOption.GenerateProcessedPipeline(
+                OptionValues.GetFieldValues(interfaceOption, option));
+
+        if (option.SubOptions == null) return;
+
+        foreach (var subOption in option.SubOptions)
+            RefreshPresetOptionRuntimeState(subOption);
+    }
+
+    private MaaInterface.MaaInterfaceSelectOption? FindOrCreateNestedPresetOption(
+        List<MaaInterface.MaaInterfaceSelectOption>? rootOptions,
+        string targetOptionName,
+        string? taskName)
+    {
+        if (rootOptions == null || string.IsNullOrWhiteSpace(targetOptionName)) return null;
+
+        foreach (var rootOption in rootOptions)
+        {
+            var found = FindOrCreateNestedPresetOptionRecursive(
+                rootOption,
+                targetOptionName,
+                taskName,
+                new HashSet<string>(StringComparer.Ordinal));
+            if (found != null) return found;
+        }
+
+        return null;
+    }
+
+    private MaaInterface.MaaInterfaceSelectOption? FindOrCreateNestedPresetOptionRecursive(
+        MaaInterface.MaaInterfaceSelectOption currentOption,
+        string targetOptionName,
+        string? taskName,
+        HashSet<string> visited)
+    {
+        if (string.IsNullOrWhiteSpace(currentOption.Name)) return null;
+        if (!visited.Add(currentOption.Name)) return null;
+
+        if (string.Equals(currentOption.Name, targetOptionName, StringComparison.Ordinal))
+            return currentOption;
+
+        if (TaskEditing.Interface()?.Option?.TryGetValue(currentOption.Name, out var currentOptionDef) != true ||
+            currentOptionDef.Cases == null)
+            return null;
+
+        foreach (var optionCase in currentOptionDef.Cases)
+        {
+            if (optionCase.Option == null) continue;
+
+            foreach (var childOptionName in optionCase.Option)
+            {
+                if (string.IsNullOrWhiteSpace(childOptionName)) continue;
+
+                if (!string.Equals(childOptionName, targetOptionName, StringComparison.Ordinal) &&
+                    !InterfaceOptionContainsTarget(childOptionName, targetOptionName, new HashSet<string>(StringComparer.Ordinal)))
+                    continue;
+
+                currentOption.SubOptions ??= new List<MaaInterface.MaaInterfaceSelectOption>();
+                var childOption = currentOption.SubOptions.FirstOrDefault(o => o.Name == childOptionName);
+                if (childOption == null)
+                {
+                    childOption = new MaaInterface.MaaInterfaceSelectOption { Name = childOptionName };
+                    TaskLoader.PrepareOption(TaskEditing.Interface(), childOption);
+                    currentOption.SubOptions.Add(childOption);
+                }
+
+                if (string.Equals(childOptionName, targetOptionName, StringComparison.Ordinal))
+                    return childOption;
+
+                var found = FindOrCreateNestedPresetOptionRecursive(childOption, targetOptionName, taskName, visited);
+                if (found != null) return found;
+            }
+        }
+
+        return null;
+    }
+
+    private bool InterfaceOptionContainsTarget(string currentOptionName, string targetOptionName, HashSet<string> visited)
+    {
+        if (string.IsNullOrWhiteSpace(currentOptionName)) return false;
+        if (string.Equals(currentOptionName, targetOptionName, StringComparison.Ordinal)) return true;
+        if (!visited.Add(currentOptionName)) return false;
+
+        if (TaskEditing.Interface()?.Option?.TryGetValue(currentOptionName, out var currentOptionDef) != true ||
+            currentOptionDef.Cases == null)
+            return false;
+
+        foreach (var optionCase in currentOptionDef.Cases)
+        {
+            if (optionCase.Option == null) continue;
+
+            foreach (var childOptionName in optionCase.Option)
+            {
+                if (InterfaceOptionContainsTarget(childOptionName, targetOptionName, visited))
+                    return true;
+            }
+        }
+
+        return false;
     }
 
     [RelayCommand]
     private void ResetTasks()
     {
-        // 清空当前任务列表
-        TaskItemViewModels.Clear();
+        using var _ = BeginUiLogScope("ResetTasks");
+        if (!TryResetTaskQueue(out var preset, out var staleKey)) return;
+        UpdateTasksForResource(CurrentResource);
+        OnPropertyChanged(nameof(ResetTasksTip));
+        if (staleKey != null)
+            LoggerHelper.Info($"实例记录的预设“{staleKey}”已不在当前资源中，已按任务列表重置并清除该记录");
+        LoggerHelper.UserAction(preset == null ? "重置任务列表" : "按预设重置任务列表",
+            preset == null ? $"taskCount={TaskItemViewModels.Count}" : $"preset={preset.Name}, taskCount={TaskItemViewModels.Count}",
+            operation: "ResetTasks", instanceId: Processor.InstanceId, instanceName: InstanceName);
+    }
+
+    /// <summary>
+    /// 重置任务队列。实例记着的预设仍在当前 interface 里时，按该预设的当前版本重建并保留记录，等同重新应用一次；
+    /// 没有记录或预设已不存在时，按 interface 的任务列表重建并清除记录。
+    /// 两种情况都保留资源选项项与特殊任务，不动全局、资源、控制器选项。
+    /// </summary>
+    public bool TryResetTaskQueue(out MaaInterface.MaaInterfacePreset? preset, out string? staleKey)
+    {
+        preset = FindInstancePreset(out staleKey);
+        if (preset != null)
+            return TryApplyTaskEdit(BuildPresetCandidate(preset), resetHistory: true, setPreset: true, presetKey: preset.Name);
+
+        // 保留特殊任务（倒计时、系统通知等用户手动添加的自定义 Action 任务）
+        var specialTasks = TaskItemViewModels
+            .Where(t => !string.IsNullOrWhiteSpace(t.InterfaceItem?.Entry)
+                && ViewModels.UsersControls.Settings.AddTaskDialogViewModel.SpecialActionNames.Contains(t.InterfaceItem.Entry!))
+            .ToList();
+
+        var candidate = TaskItemViewModels.Where(item => item.IsResourceOptionItem).ToList();
 
         // 从 TasksSource 重新填充任务（TasksSource 包含 interface 中定义的原始任务）
-        foreach (var item in Processor.TasksSource)
+        foreach (var item in TaskEditing.Templates())
         {
             // 克隆任务以避免引用问题
-            TaskItemViewModels.Add(item.Clone());
+            var resetItem = item.Clone();
+            resetItem.OwnerViewModel = null;
+            PrepareOptions(resetItem.InterfaceItem?.Option, TaskEditing.Interface());
+            candidate.Add(resetItem);
         }
 
-        // 更新任务的资源支持状态
-        UpdateTasksForResource(CurrentResource);
+        // 恢复特殊任务到列表末尾
+        foreach (var special in specialTasks)
+        {
+            candidate.Add(special);
+        }
 
-        // 保存配置
-        Processor.InstanceConfiguration.SetValue(ConfigurationKeys.TaskItems, TaskItemViewModels.ToList().Select(model => model.InterfaceItem));
+        return TryApplyTaskEdit(candidate, resetHistory: true, setPreset: true);
+    }
+
+    /// <summary>实例记着的预设；没有记录时返回 null，记录的预设已不在当前 interface 里时由 staleKey 给出。</summary>
+    private MaaInterface.MaaInterfacePreset? FindInstancePreset(out string? staleKey)
+    {
+        staleKey = null;
+        if (!TaskEditing.Configuration().TryReadTaskState(out var state, out _)
+            || string.IsNullOrWhiteSpace(state.PresetKey))
+            return null;
+
+        var preset = TaskEditing.Interface()?.Preset?.FirstOrDefault(candidate => candidate.Name == state.PresetKey);
+        if (preset == null) staleKey = state.PresetKey;
+        return preset;
+    }
+
+    /// <summary>重置按钮提示：实例记着有效预设时写明会重置成哪个预设。</summary>
+    public string ResetTasksTip
+    {
+        get
+        {
+            var preset = FindInstancePreset(out _);
+            return preset == null
+                ? LangKeys.Reset.ToLocalization()
+                : LangKeys.ResetTasksToPreset.ToLocalizationFormatted(false,
+                    LanguageHelper.GetLocalizedDisplayName(preset.Label, preset.Name));
+        }
     }
 
     #endregion
@@ -655,8 +1378,200 @@ public partial class TaskQueueViewModel : ViewModelBase
 
     [ObservableProperty] private int _shouldShow = 0;
     [ObservableProperty] private ObservableCollection<object> _devices = [];
-    [ObservableProperty] private object? _currentDevice;
-    
+       [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CurrentDeviceTooltipText))]
+    private object? _currentDevice;
+
+    // 手动保存目标后，丢弃此前启动的设备检测及其延后执行的 UI 更新。
+    private long _manualAdbSelectionVersion;
+    private AdbDeviceInfo? _customAdbTarget;
+
+    private bool IsCurrentAdbSelectionVersion(long version) =>
+        Interlocked.Read(ref _manualAdbSelectionVersion) == version;
+
+    private (long Version, AdbDeviceInfo? Target) GetAdbSelectionSnapshot() =>
+        DispatcherHelper.RunOnMainThread(() => (_manualAdbSelectionVersion, _customAdbTarget));
+
+    private AdbDeviceInfo? GetPreferredAdbTarget() => DispatcherHelper.RunOnMainThread(() =>
+    {
+        if (_customAdbTarget is { } customTarget)
+            return customTarget;
+        if (CurrentDevice is AdbDeviceInfo current && !string.IsNullOrWhiteSpace(current.AdbSerial))
+            return current;
+        if (Processor.InstanceConfiguration.GetValue(ConfigurationKeys.RememberAdb, true)
+            && Processor.InstanceConfiguration.TryGetValue(ConfigurationKeys.AdbDevice, out AdbDeviceInfo saved,
+                new UniversalEnumConverter<AdbInputMethods>(), new UniversalEnumConverter<AdbScreencapMethods>())
+            && !string.IsNullOrWhiteSpace(saved.AdbSerial))
+            return saved;
+        return null;
+    });
+
+    public Task ApplyCustomAdbDevice(AdbDeviceInfo device)
+    {
+        return Processor.ApplyConnectionTargetAsync(() =>
+        {
+            var needsReset = !string.Equals(Processor.Config.AdbDevice.AdbPath, device.AdbPath, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(Processor.Config.AdbDevice.AdbSerial, device.AdbSerial, StringComparison.OrdinalIgnoreCase)
+                || Processor.Config.AdbDevice.Config != device.Config
+                || Processor.Config.AdbDevice.Info?.InputMethods != device.InputMethods
+                || Processor.Config.AdbDevice.Info?.ScreencapMethods != device.ScreencapMethods;
+            Interlocked.Increment(ref _manualAdbSelectionVersion);
+            _customAdbTarget = device;
+            _refreshCancellationTokenSource?.Cancel();
+            SetAdbRecoverySelectionLock(false);
+
+            var devices = new ObservableCollection<object>(Devices.OfType<AdbDeviceInfo>());
+            var existing = devices.OfType<AdbDeviceInfo>().FirstOrDefault(candidate =>
+                string.Equals(candidate.AdbPath, device.AdbPath, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(candidate.AdbSerial, device.AdbSerial, StringComparison.OrdinalIgnoreCase));
+            if (existing != null)
+                devices[devices.IndexOf(existing)] = device;
+            else
+                devices.Add(device);
+
+            _suppressAutoConnect = true;
+            try
+            {
+                Devices = devices;
+            }
+            finally
+            {
+                _suppressAutoConnect = false;
+            }
+            CurrentDevice = device;
+            return needsReset;
+        });
+    }
+
+    partial void OnDevicesChanged(ObservableCollection<object> value)
+    {
+        if (CurrentController != MaaControllerTypes.Adb)
+            return;
+
+        if (string.IsNullOrWhiteSpace(Processor.Config.AdbDevice.AdbSerial))
+            return;
+
+        var selectionVersion = GetAdbSelectionSnapshot().Version;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (IsCurrentAdbSelectionVersion(selectionVersion))
+                SyncCurrentAdbSelectionToActiveConfig();
+        }, DispatcherPriority.Background);
+    }
+
+    private static bool IsSelectableDevice(object? value) =>
+        value is AdbDeviceInfo or DesktopWindowInfo or MacOSWindowInfo or WlRootsSocketInfo;
+
+    private static EmptyDevicePlaceholder CreateEmptyDevicePlaceholder(MaaControllerTypes controllerType) =>
+        controllerType == MaaControllerTypes.Adb
+            ? new EmptyDevicePlaceholder(LangKeys.PleaseSelectEmulator.ToLocalization(), LangKeys.NoEmulatorFoundPlaceholder.ToLocalization())
+            : new EmptyDevicePlaceholder(LangKeys.PleaseSelectWindow.ToLocalization(), LangKeys.NoWindowFoundPlaceholder.ToLocalization());
+
+    private void ClearActiveAdbDeviceConfig()
+    {
+        Processor.Config.AdbDevice.Name = string.Empty;
+        Processor.Config.AdbDevice.AdbPath = "adb";
+        Processor.Config.AdbDevice.AdbSerial = string.Empty;
+        Processor.Config.AdbDevice.Config = "{}";
+        Processor.Config.AdbDevice.Info = null;
+    }
+
+    public void SetAdbRecoverySelectionLock(bool enabled)
+    {
+        _lockCurrentAdbSelectionDuringRecovery = enabled;
+    }
+
+    public void SyncCurrentAdbSelectionToActiveConfig()
+    {
+        DispatcherHelper.RunOnMainThread(() =>
+        {
+            var active = Processor.Config.AdbDevice;
+            if (CurrentController != MaaControllerTypes.Adb || string.IsNullOrWhiteSpace(active.AdbSerial))
+                return;
+
+            bool MatchesActiveTarget(AdbDeviceInfo device) =>
+                string.Equals(device.AdbPath, active.AdbPath, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(device.AdbSerial, active.AdbSerial, StringComparison.OrdinalIgnoreCase);
+
+            var selectionVersion = _manualAdbSelectionVersion;
+            var matchedDevice = Devices.OfType<AdbDeviceInfo>().FirstOrDefault(MatchesActiveTarget);
+            // Discovery already runs in the refresh worker. Rescanning here can block the UI
+            // on a remote ADB connection while that worker replaces the visible device list.
+            if (matchedDevice == null && active.Info is { } knownDevice && MatchesActiveTarget(knownDevice))
+            {
+                var suppressAutoConnect = _suppressAutoConnect;
+                _suppressAutoConnect = true;
+                try
+                {
+                    Devices.Add(knownDevice);
+                    matchedDevice = knownDevice;
+                }
+                finally
+                {
+                    _suppressAutoConnect = suppressAutoConnect;
+                }
+            }
+
+            if (matchedDevice != null)
+                ApplyCurrentDeviceSelection(matchedDevice, selectionVersion);
+        });
+    }
+
+    private void ApplyCurrentDeviceSelection(object matchedDevice, long selectionVersion)
+    {
+        DispatcherHelper.RunOnMainThread(() =>
+        {
+            _suppressAutoConnect = true;
+            _suppressDeviceSelectionToast = true;
+            try
+            {
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (!IsCurrentAdbSelectionVersion(selectionVersion))
+                        return;
+                    _suppressAutoConnect = true;
+                    _suppressDeviceSelectionToast = true;
+                    try
+                    {
+                        CurrentDevice = matchedDevice;
+                        OnPropertyChanged(nameof(CurrentDevice));
+                        OnPropertyChanged(nameof(CurrentDeviceTooltipText));
+                    }
+                    finally
+                    {
+                        _suppressDeviceSelectionToast = false;
+                        _suppressAutoConnect = false;
+                    }
+                }, DispatcherPriority.Background);
+            }
+            finally
+            {
+                _suppressDeviceSelectionToast = false;
+                _suppressAutoConnect = false;
+            }
+        });
+    }
+
+    private void SetEmptyDeviceState(MaaControllerTypes? controllerType = null)
+    {
+        var resolvedControllerType = controllerType ?? CurrentController;
+        if (resolvedControllerType == MaaControllerTypes.Adb
+            && !IsNetworkAdbSerial(Processor.Config.AdbDevice.AdbSerial))
+        {
+            ClearActiveAdbDeviceConfig();
+        }
+        else if (resolvedControllerType == MaaControllerTypes.Win32)
+        {
+            // Keep the saved class/title matching rules, but never let a stale
+            // HWND reach MaaWin32Controller when discovery found no window.
+            Processor.Config.DesktopWindow.HWnd = IntPtr.Zero;
+        }
+
+        var placeholder = CreateEmptyDevicePlaceholder(resolvedControllerType);
+        Devices = [placeholder];
+        CurrentDevice = null;
+    }
+
     [ObservableProperty] private bool _isConnected;
 
     public void SetConnected(bool connected)
@@ -673,14 +1588,62 @@ public partial class TaskQueueViewModel : ViewModelBase
 
     partial void OnCurrentDeviceChanged(object? value)
     {
+        if (!_suppressAutoConnect && !_isSyncing
+            && value is AdbDeviceInfo
+            && !ReferenceEquals(value, _customAdbTarget))
+        {
+            // Every explicit dropdown selection invalidates older discovery and queued UI updates.
+            // The editor already publishes its version before assigning its own target object.
+            _customAdbTarget = null;
+            Interlocked.Increment(ref _manualAdbSelectionVersion);
+            _refreshCancellationTokenSource?.Cancel();
+            SetAdbRecoverySelectionLock(false);
+        }
+        if (value is EmptyDevicePlaceholder)
+        {
+            _suppressAutoConnect = true;
+            try
+            {
+                CurrentDevice = null;
+            }
+            finally
+            {
+                _suppressAutoConnect = false;
+            }
+
+            SetConnected(false);
+            return;
+        }
+
+        LogUiStateChange("ChangeDevice", $"当前连接目标变更：{DescribeCurrentSelection()}");
+
         ChangedDevice(value);
+
+        // 仅 ComboBox 手动选中设备时，根据"刷新后尝试连接"设置自动连接
+        if (!_suppressAutoConnect
+            && !_isSyncing
+            && IsSelectableDevice(value)
+            && Instances.IsResolved<ConnectSettingsUserControlModel>()
+            && Instances.ConnectSettingsUserControlModel.AutoConnectAfterRefresh)
+        {
+            _ = TaskManager.RunTaskAsync(() =>
+            {
+                try
+                {
+                    Processor.TestConnecting().GetAwaiter().GetResult();
+                }
+                catch (Exception ex)
+                {
+                    LoggerHelper.Warning($"选中设备后自动连接失败：原因={ex.Message}");
+                }
+            }, name: "选中设备后自动连接", catchException: true, shouldLog: true);
+        }
     }
 
     public void ChangedDevice(object? value)
     {
         if (_isSyncing) return;
-        var igoreToast = false;
-        var suppressRuntimeRebind = IsRunning;
+        var igoreToast = _suppressDeviceSelectionToast;
         if (value != null)
         {
             var now = DateTime.Now;
@@ -696,57 +1659,229 @@ public partial class TaskQueueViewModel : ViewModelBase
                     _lastExecutionTime = now;
             }
         }
-        if (value is DesktopWindowInfo window)
+        if (value is EmptyDevicePlaceholder)
         {
-            if (!igoreToast && !suppressRuntimeRebind) ToastHelper.Info(LangKeys.WindowSelectionMessage.ToLocalizationFormatted(false, ""), window.Name);
+            SetConnected(false);
+        }
+        else if (value is MacOSWindowInfo macOSWindow)
+        {
+            if (!igoreToast)
+                ToastHelper.Info(LangKeys.WindowSelectionMessage.ToLocalizationFormatted(false, ""), macOSWindow.Name);
+            var isSameWindow = Processor.Config.MacOSWindow.WindowId == macOSWindow.WindowId
+                && macOSWindow.WindowId != 0;
+            Processor.Config.MacOSWindow.Name = macOSWindow.Name;
+            Processor.Config.MacOSWindow.WindowId = macOSWindow.WindowId;
+            Processor.InstanceConfiguration.SetValue(ConfigurationKeys.DesktopWindowName, macOSWindow.Name);
+            if (!Processor.IsConnecting && !isSameWindow)
+                ResetTaskerInBackground();
+        }
+        else if (value is DesktopWindowInfo window)
+        {
+            if (!igoreToast) ToastHelper.Info(LangKeys.WindowSelectionMessage.ToLocalizationFormatted(false, ""), window.Name);
+            var isSameWindow = Processor.Config.DesktopWindow.HWnd == window.Handle && window.Handle != IntPtr.Zero;
             Processor.Config.DesktopWindow.Name = window.Name;
             Processor.Config.DesktopWindow.HWnd = window.Handle;
-            if (!suppressRuntimeRebind)
-                Processor.SetTasker();
+            // 记录 ClassName 和 WindowName，下次启动时优先匹配
+            Processor.InstanceConfiguration.SetValue(ConfigurationKeys.DesktopWindowClassName, window.ClassName);
+            Processor.InstanceConfiguration.SetValue(ConfigurationKeys.DesktopWindowName, window.Name);
+            // 正在连接或设备未变更时跳过 SetTasker，避免打断进行中的连接
+            if (!Processor.IsConnecting && !isSameWindow)
+                ResetTaskerInBackground();
         }
         else if (value is AdbDeviceInfo device)
         {
-            if (!igoreToast && !suppressRuntimeRebind) ToastHelper.Info(LangKeys.EmulatorSelectionMessage.ToLocalizationFormatted(false, ""), device.Name);
-            Processor.Config.AdbDevice.Name = device.Name;
-            Processor.Config.AdbDevice.AdbPath = device.AdbPath;
-            Processor.Config.AdbDevice.AdbSerial = device.AdbSerial;
-            Processor.Config.AdbDevice.Config = device.Config;
-            Processor.Config.AdbDevice.Info = device;
-            if (!suppressRuntimeRebind)
-                Processor.SetTasker();
+            if (!igoreToast) ToastHelper.Info(LangKeys.EmulatorSelectionMessage.ToLocalizationFormatted(false, ""), device.Name);
+            // 不依赖 IsConnected（AutoDetectDevice 会提前调用 SetConnected(false)），直接比较设备信息
+            bool isSameDevice;
+            // Controller snapshots must not observe a partially updated device selection.
+            lock (Processor.Config.AdbDevice)
+            {
+                isSameDevice = !string.IsNullOrEmpty(Processor.Config.AdbDevice.AdbSerial)
+                    && Processor.Config.AdbDevice.AdbSerial == device.AdbSerial
+                    && Processor.Config.AdbDevice.AdbPath == device.AdbPath;
+                Processor.Config.AdbDevice.Name = device.Name;
+                Processor.Config.AdbDevice.AdbPath = device.AdbPath;
+                Processor.Config.AdbDevice.AdbSerial = device.AdbSerial;
+                Processor.Config.AdbDevice.Config = device.Config;
+                Processor.Config.AdbDevice.Info = device;
+            }
+            // 正在连接或设备未变更时跳过 SetTasker，避免打断进行中的连接
+            if (!Processor.IsConnecting && !isSameDevice)
+                ResetTaskerInBackground();
             Processor.InstanceConfiguration.SetValue(ConfigurationKeys.AdbDevice, device);
+        }
+        else if (value is WlRootsSocketInfo socket && CurrentController == MaaControllerTypes.WlRoots)
+        {
+            var isSameSocket = string.Equals(
+                Processor.Config.WlRoots.SocketPath,
+                socket.SocketPath,
+                StringComparison.Ordinal);
+            Processor.Config.WlRoots.SocketPath = socket.SocketPath;
+            Processor.InstanceConfiguration.SetValue(ConfigurationKeys.WlRootsSocketPath, socket.SocketPath);
+            if (!Processor.IsConnecting && !isSameSocket)
+                ResetTaskerInBackground();
         }
     }
 
-    [ObservableProperty] private MaaControllerTypes _currentController = MaaControllerTypes.Adb;
+    private void ResetTaskerInBackground()
+    {
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                Processor.SetTasker();
+            }
+            catch (Exception ex)
+            {
+                LoggerHelper.Error($"后台重建任务执行器失败：实例={Processor.InstanceId}，原因={ex.Message}", ex);
+            }
+        });
+    }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CurrentDevicePlaceholderText))]
+    private MaaControllerTypes _currentController = MaaControllerTypes.Adb;
+
+    public string CurrentDevicePlaceholderText => CurrentController == MaaControllerTypes.Adb
+        ? LangKeys.PleaseSelectEmulator.ToLocalization()
+        : LangKeys.PleaseSelectWindow.ToLocalization();
+
+    public string CurrentDeviceTooltipText
+    {
+        get
+        {
+            if (CurrentDevice != null)
+            {
+                return new DeviceDisplayConverter().Convert(CurrentDevice, typeof(string), null!, System.Globalization.CultureInfo.CurrentCulture)?.ToString() ?? string.Empty;
+            }
+
+            return CurrentController == MaaControllerTypes.Adb
+                ? LangKeys.NoEmulatorFoundPlaceholder.ToLocalization()
+                : LangKeys.NoWindowFoundPlaceholder.ToLocalization();
+        }
+    }
+
+    private void OnLanguageChanged(object? sender, EventArgs e)
+    {
+        DispatcherHelper.RunOnMainThread(() =>
+        {
+            OnPropertyChanged(nameof(CurrentDevicePlaceholderText));
+            OnPropertyChanged(nameof(CurrentDeviceTooltipText));
+            OnPropertyChanged(nameof(ResetTasksTip));
+
+            if (Devices.Count == 1 && Devices[0] is EmptyDevicePlaceholder)
+            {
+                SetEmptyDeviceState(CurrentController);
+            }
+        });
+    }
 
     partial void OnCurrentControllerChanged(MaaControllerTypes value)
     {
-        if (_isSyncing) return;
+        if (_isSyncing || MaaProcessor.Interface == null) return;
+        if (value != MaaControllerTypes.Adb && _customAdbTarget != null)
+        {
+            _customAdbTarget = null;
+            Interlocked.Increment(ref _manualAdbSelectionVersion);
+        }
+        SyncSelectedControllerToCurrentController(value);
+        _savedControllerName = SelectedController?.Name ?? _savedControllerName;
+        HandleControllerChanged(value);
+    }
+
+    private void HandleControllerChanged(MaaControllerTypes value)
+    {
+        using var _ = BeginUiLogScope("ChangeController");
+        LoggerHelper.UserAction("切换控制器",
+            $"controller={value}, name={_savedControllerName}, resource={CurrentResource}",
+            operation: "ChangeController",
+            instanceId: Processor.InstanceId,
+            instanceName: InstanceName);
         Processor.InstanceConfiguration.SetValue(ConfigurationKeys.CurrentController, value.ToString());
-        UpdateResourcesForController();
+        Processor.InstanceConfiguration.SetValue(ConfigurationKeys.CurrentControllerName, _savedControllerName ?? string.Empty);
+        if (Instances.IsResolved<ConnectSettingsUserControlModel>())
+            Instances.ConnectSettingsUserControlModel.CurrentControllerType = value;
+        UpdateResourcesForController(CurrentResource, controllerChanged: true);
+        RefreshPresets();
         if (value == MaaControllerTypes.PlayCover)
         {
             TryReadPlayCoverConfig();
         }
-        if (!ConfigurationManager.IsSwitchingForInstance(Processor.InstanceId))
+
+        // Invalidate the old connection even when the new controller finds no device
+        // or uses the same input methods. Its resource/window rules may still differ.
+        _refreshCancellationTokenSource?.Cancel();
+        // The switch owns the reset. Persist changed defaults as one batch so each
+        // input/screencap property does not reset the old controller again.
+        Instances.ConnectSettingsUserControlModel.WithoutTaskerReset(() => HandleControllerSettings(value));
+        Processor.SetTasker();
+        _suppressAutoConnect = true;
+        try
+        {
+            SetEmptyDeviceState(value);
+        }
+        finally
+        {
+            _suppressAutoConnect = false;
+        }
+        SetConnected(false);
+
+        if (!ConfigurationManager.IsSwitching)
         {
             Refresh();
         }
     }
-    
+
+    private void SyncSelectedControllerToCurrentController(MaaControllerTypes controllerType)
+    {
+        if (ControllerOptions.Count == 0) return;
+
+        var targetController = ResolveTargetController(controllerType);
+        if (ReferenceEquals(SelectedController, targetController)) return;
+
+        _isSyncing = true;
+        try
+        {
+            DispatcherHelper.RunOnMainThread(() => SelectedController = targetController);
+        }
+        finally
+        {
+            _isSyncing = false;
+        }
+    }
+
+    private MaaInterface.MaaResourceController? ResolveTargetController(MaaControllerTypes controllerType)
+    {
+        return MaaInterfaceActivationHelper.ResolveControllerDefinition(ControllerOptions, controllerType, _savedControllerName)
+            ?? ControllerOptions.FirstOrDefault();
+    }
+
     [RelayCommand]
     private void CustomAdb()
     {
+        using var _ = BeginUiLogScope("OpenAdbEditor");
+        LoggerHelper.UserAction("打开 ADB 编辑器", DescribeCurrentSelection(),
+            operation: "OpenAdbEditor", instanceId: Processor.InstanceId, instanceName: InstanceName);
         var deviceInfo = CurrentDevice as AdbDeviceInfo;
+        if (deviceInfo == null
+            && Processor.InstanceConfiguration.GetValue(ConfigurationKeys.RememberAdb, true)
+            && Processor.InstanceConfiguration.TryGetLocalValue(ConfigurationKeys.AdbDevice, out AdbDeviceInfo savedDevice,
+                new UniversalEnumConverter<AdbInputMethods>(), new UniversalEnumConverter<AdbScreencapMethods>()))
+        {
+            // 打开时仅回填历史目标；用户保存后才应用该目标，并按连接设置尝试连接。
+            deviceInfo = savedDevice;
+        }
 
-        Instances.DialogManager.CreateDialog().WithTitle("AdbEditor").WithViewModel(dialog => new AdbEditorDialogViewModel(deviceInfo, dialog)).Dismiss().ByClickingBackground().TryShow();
+        Instances.DialogManager.CreateDialog().WithTitle(LangKeys.AdbEditor.ToLocalization()).WithViewModel(dialog => new AdbEditorDialogViewModel(deviceInfo, dialog)).Dismiss().ByClickingBackground().TryShow();
     }
 
     [RelayCommand]
     private void EditPlayCover()
     {
-        Instances.DialogManager.CreateDialog().WithTitle("PlayCoverEditor")
+        using var _ = BeginUiLogScope("OpenPlayCoverEditor");
+        LoggerHelper.UserAction("打开 PlayCover 编辑器", DescribeCurrentSelection(),
+            operation: "OpenPlayCoverEditor", instanceId: Processor.InstanceId, instanceName: InstanceName);
+        Instances.DialogManager.CreateDialog().WithTitle(LangKeys.PlayCoverEditor.ToLocalization())
             .WithViewModel(dialog => new PlayCoverEditorDialogViewModel(Processor.Config.PlayCover, dialog))
             .Dismiss().ByClickingBackground().TryShow();
     }
@@ -756,17 +1891,26 @@ public partial class TaskQueueViewModel : ViewModelBase
     [RelayCommand]
     private async Task Reconnect()
     {
-        if (CurrentResources.Count == 0 || string.IsNullOrWhiteSpace(CurrentResource) || CurrentResources.All(r => r.Name != CurrentResource))
+        using var _ = BeginUiLogScope("Reconnect");
+        LoggerHelper.UserAction("重新连接", DescribeCurrentSelection(),
+            operation: "Reconnect", instanceId: Processor.InstanceId, instanceName: InstanceName);
+        if (CurrentResources.Count == 0 || string.IsNullOrWhiteSpace(CurrentResource)
+            || CurrentResources.All(r => !string.Equals(r.Name?.Trim(), CurrentResource.Trim(), StringComparison.OrdinalIgnoreCase)))
         {
-            ToastHelper.Warn(LangKeys.CannotStart.ToLocalization(), "ResourceNotSelected".ToLocalization());
-            LoggerHelper.Warning(LangKeys.CannotStart.ToLocalization());
+            ToastHelper.Warn(LangKeys.CannotStart.ToLocalization(), LangKeys.ResourceNotSelected.ToLocalization());
+            LogStartBlocked("重新连接被拒绝：未选择有效资源");
             return;
+        }
+
+        if (await RefreshConnectionTargetIfNeededAsync())
+        {
+            LoggerHelper.Info("重新连接前发现连接目标无效，已先刷新设备列表。");
         }
 
         if (CurrentController != MaaControllerTypes.PlayCover && CurrentDevice == null)
         {
-            ToastHelper.Warn(LangKeys.CannotStart.ToLocalization(), "DeviceNotSelected".ToLocalization());
-            LoggerHelper.Warning(LangKeys.CannotStart.ToLocalization());
+            ToastHelper.Warn(LangKeys.CannotStart.ToLocalization(), LangKeys.DeviceNotSelected.ToLocalization());
+            LogStartBlocked("重新连接被拒绝：未选择连接目标");
             return;
         }
 
@@ -775,7 +1919,7 @@ public partial class TaskQueueViewModel : ViewModelBase
             && string.IsNullOrWhiteSpace(adbInfo.AdbSerial))
         {
             ToastHelper.Warn(LangKeys.CannotStart.ToLocalization(), LangKeys.AdbAddressEmpty.ToLocalization());
-            LoggerHelper.Warning(LangKeys.CannotStart.ToLocalization());
+            LogStartBlocked("重新连接被拒绝：ADB 序列号为空");
             return;
         }
 
@@ -783,7 +1927,7 @@ public partial class TaskQueueViewModel : ViewModelBase
             && string.IsNullOrWhiteSpace(Processor.Config.PlayCover.PlayCoverAddress))
         {
             ToastHelper.Warn(LangKeys.CannotStart.ToLocalization(), LangKeys.PlayCoverAddressEmpty.ToLocalization());
-            LoggerHelper.Warning(LangKeys.CannotStart.ToLocalization());
+            LogStartBlocked("重新连接被拒绝：PlayCover 地址为空");
             return;
         }
 
@@ -795,13 +1939,139 @@ public partial class TaskQueueViewModel : ViewModelBase
         }
         catch (Exception ex)
         {
-            LoggerHelper.Warning($"Reconnect failed: {ex.Message}");
+            LoggerHelper.Warning($"重新连接失败：原因={ex.Message}");
         }
+    }
+
+    private bool NeedsRefreshBeforeReconnect()
+    {
+        if (CurrentController == MaaControllerTypes.None)
+            return true;
+
+        return CurrentController switch
+        {
+            MaaControllerTypes.PlayCover => false,
+            MaaControllerTypes.Adb => CurrentDevice is not AdbDeviceInfo adbInfo
+                || string.IsNullOrWhiteSpace(adbInfo.AdbSerial),
+            MaaControllerTypes.Win32 => !IsCurrentWin32WindowValid(),
+            MaaControllerTypes.Gamepad => CurrentDevice is not DesktopWindowInfo window
+                || window.Handle == IntPtr.Zero,
+            MaaControllerTypes.MacOS => CurrentDevice is not MacOSWindowInfo macOSWindow
+                || macOSWindow.WindowId == 0,
+            MaaControllerTypes.WlRoots => CurrentDevice is not WlRootsSocketInfo socket
+                || string.IsNullOrWhiteSpace(socket.SocketPath),
+            _ => CurrentDevice == null,
+        };
+    }
+
+    /// <summary>
+    /// Checks that the selected Win32 window still exists and is still the same
+    /// target that was selected. HWND values are reused by Windows, so checking
+    /// for a non-zero value alone is not sufficient after the game restarts.
+    /// </summary>
+    public bool IsCurrentWin32WindowValid()
+    {
+        if (CurrentController != MaaControllerTypes.Win32
+            || CurrentDevice is not DesktopWindowInfo selectedWindow
+            || selectedWindow.Handle == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        if (Processor.Config.DesktopWindow.HWnd != selectedWindow.Handle)
+            return false;
+
+        try
+        {
+            var liveWindow = MaaProcessor.Toolkit.Desktop.Window.Find()
+                .FirstOrDefault(window => window.Handle == selectedWindow.Handle);
+            if (liveWindow == null
+                || !string.Equals(liveWindow.ClassName, selectedWindow.ClassName, StringComparison.Ordinal)
+                || !string.Equals(liveWindow.Name, selectedWindow.Name, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            var controller = GetSelectedControllerDefinition(MaaControllerTypes.Win32);
+            return controller?.Win32 == null
+                || ApplyRegexFilters([liveWindow], controller.Win32).Count > 0;
+        }
+        catch (Exception ex)
+        {
+            LoggerHelper.Warning($"检查 Win32 窗口有效性失败：{ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Drops the volatile Win32 selection while retaining the saved class/title
+    /// rules used to rediscover the window.
+    /// </summary>
+    public void InvalidateCurrentWin32Window()
+    {
+        if (CurrentController != MaaControllerTypes.Win32)
+            return;
+
+        DispatcherHelper.RunOnMainThread(() =>
+        {
+            _suppressAutoConnect = true;
+            try
+            {
+                Processor.Config.DesktopWindow.HWnd = IntPtr.Zero;
+                CurrentDevice = null;
+            }
+            finally
+            {
+                _suppressAutoConnect = false;
+            }
+        });
+        SetConnected(false);
+    }
+
+    private async Task<bool> RefreshConnectionTargetIfNeededAsync()
+    {
+        var staleWin32Window = CurrentController == MaaControllerTypes.Win32
+            && CurrentDevice is DesktopWindowInfo
+            && !IsCurrentWin32WindowValid();
+        if (!NeedsRefreshBeforeReconnect())
+            return false;
+
+        if (CurrentController == MaaControllerTypes.PlayCover)
+            return false;
+
+        try
+        {
+            if (staleWin32Window)
+            {
+                InvalidateCurrentWin32Window();
+                Processor.SetTasker();
+            }
+            await Task.Run(() => AutoDetectDevice());
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            LoggerHelper.Warning($"重新连接前刷新连接目标失败：{ex.Message}");
+        }
+
+        return true;
     }
 
     [RelayCommand]
     private void Refresh()
     {
+        using var _ = BeginUiLogScope("RefreshDevices");
+        LoggerHelper.UserAction("刷新连接目标", DescribeCurrentSelection(),
+            operation: "RefreshDevices", instanceId: Processor.InstanceId, instanceName: InstanceName);
+        if (Processor.IsConnecting)
+        {
+            ToastHelper.Info(LangKeys.Tip.ToLocalization(), LangKeys.ConnectingInProgress.ToLocalization());
+            return;
+        }
+
         if (CurrentController == MaaControllerTypes.PlayCover)
         {
             SetConnected(false);
@@ -810,8 +2080,30 @@ public partial class TaskQueueViewModel : ViewModelBase
 
         _refreshCancellationTokenSource?.Cancel();
         _refreshCancellationTokenSource = new CancellationTokenSource();
+        var token = _refreshCancellationTokenSource.Token;
+        var selectionVersion = Interlocked.Read(ref _manualAdbSelectionVersion);
         var controllerType = CurrentController;
-        TaskManager.RunTask(() => AutoDetectDevice(_refreshCancellationTokenSource.Token), _refreshCancellationTokenSource.Token, name: "刷新", handleError: (e) => HandleDetectionError(e, controllerType),
+        TaskManager.RunTask(() =>
+            {
+                AutoDetectDevice(token, expectedAdbSelectionVersion: selectionVersion);
+
+                // 刷新后自动连接（仅按钮触发的刷新）
+                if (IsCurrentAdbSelectionVersion(selectionVersion)
+                    && CurrentDevice != null
+                    && Instances.ConnectSettingsUserControlModel.AutoConnectAfterRefresh)
+                {
+                    try
+                    {
+                        token.ThrowIfCancellationRequested();
+                        Processor.TestConnecting(token).GetAwaiter().GetResult();
+                    }
+                    catch (OperationCanceledException) { throw; }
+                    catch (Exception ex)
+                    {
+                        LoggerHelper.Warning($"刷新后自动连接失败：{ex.Message}");
+                    }
+                }
+            }, token, name: "刷新", handleError: (e) => HandleDetectionError(e, controllerType),
             catchException: true, shouldLog: true);
     }
 
@@ -824,25 +2116,50 @@ public partial class TaskQueueViewModel : ViewModelBase
     [RelayCommand]
     private void Clear()
     {
+        using var _ = BeginUiLogScope("ClearLogs");
         // DisposableObservableCollection 会自动调用所有元素的 Dispose()
         Processor.ClearLogs();
+        LoggerHelper.UserAction("清空监控日志", null,
+            operation: "ClearLogs", instanceId: Processor.InstanceId, instanceName: InstanceName);
     }
 
 #pragma warning disable CS4014 // Because this call is not awaited, execution of the current method continues before the call is completed
     [RelayCommand]
-    private void Export()
+    private Task Export()
     {
-        FileLogExporter.CompressRecentLogs(Instances.RootView.StorageProvider);
+        using var _ = BeginUiLogScope("ExportLogs");
+        LoggerHelper.UserAction("导出日志", null,
+            operation: "ExportLogs", instanceId: Processor.InstanceId, instanceName: InstanceName);
+
+        Instances.DialogManager.CreateDialog()
+            .WithTitle(LangKeys.ExportLog.ToLocalization())
+            .WithViewModel(dialog => new ExportLogDialogViewModel(dialog))
+            .Dismiss().ByClickingBackground()
+            .TryShow();
+
+        return Task.CompletedTask;
     }
 
-    public void AutoDetectDevice(CancellationToken token = default)
+    public void AutoDetectDevice(CancellationToken token = default, bool showToast = true, bool strictLaunchTarget = false,
+        long? expectedAdbSelectionVersion = null)
     {
+        var selectionVersion = expectedAdbSelectionVersion ?? GetAdbSelectionSnapshot().Version;
+        if (!IsCurrentAdbSelectionVersion(selectionVersion))
+            return;
         if (CurrentController == MaaControllerTypes.PlayCover)
         {
             DispatcherHelper.RunOnMainThread(() =>
             {
-                Devices = [];
-                CurrentDevice = null;
+                _suppressAutoConnect = true;
+                try
+                {
+                    Devices = [];
+                    CurrentDevice = null;
+                }
+                finally
+                {
+                    _suppressAutoConnect = false;
+                }
             });
             SetConnected(false);
             return;
@@ -851,16 +2168,31 @@ public partial class TaskQueueViewModel : ViewModelBase
         var controllerType = CurrentController;
         var isAdb = controllerType == MaaControllerTypes.Adb;
 
-        ToastHelper.Info(GetDetectionMessage(controllerType));
+        if (controllerType == MaaControllerTypes.Win32
+            && CurrentDevice is DesktopWindowInfo
+            && !IsCurrentWin32WindowValid())
+        {
+            InvalidateCurrentWin32Window();
+        }
+
+        if (showToast)
+            ToastHelper.Info(GetDetectionMessage(controllerType));
         SetConnected(false);
         token.ThrowIfCancellationRequested();
-        var (devices, index) = isAdb ? DetectAdbDevices() : DetectWin32Windows();
+        var (devices, index) = isAdb
+            ? DetectAdbDevices(strictLaunchTarget)
+            : controllerType == MaaControllerTypes.MacOS
+                ? DetectMacOsWindows(controllerType)
+                : controllerType == MaaControllerTypes.WlRoots
+                    ? DetectWlRootsSockets()
+                : DetectDesktopWindows(controllerType);
         token.ThrowIfCancellationRequested();
-        UpdateDeviceList(devices, index);
+        if (!UpdateDeviceList(devices, index, selectionVersion, strictLaunchTarget, token))
+            return;
         token.ThrowIfCancellationRequested();
         HandleControllerSettings(controllerType);
         token.ThrowIfCancellationRequested();
-        UpdateConnectionStatus(devices.Count > 0, controllerType);
+        UpdateConnectionStatus(devices.Count > 0, controllerType, showToast);
     }
 
     private string GetDetectionMessage(MaaControllerTypes controllerType) =>
@@ -868,60 +2200,143 @@ public partial class TaskQueueViewModel : ViewModelBase
             ? "EmulatorDetectionStarted".ToLocalization()
             : "WindowDetectionStarted".ToLocalization();
 
-    private (ObservableCollection<object> devices, int index) DetectAdbDevices()
+    private (ObservableCollection<object> devices, int index) DetectAdbDevices(bool strictLaunchTarget = false)
     {
-        var devices = MaaProcessor.Toolkit.AdbDevice.Find();
-        var index = CalculateAdbDeviceIndex(devices);
+        var savedSerial = Processor.Config.AdbDevice.AdbSerial;
+        if (IsNetworkAdbSerial(savedSerial))
+        {
+            LoggerHelper.Info($"刷新 ADB 设备前尝试重新连接已保存目标：{savedSerial}");
+            ProcessHelper.ReconnectByAdb(Processor.Config.AdbDevice.AdbPath, savedSerial);
+        }
+
+        var devices = MaaProcessor.Toolkit.AdbDevice.Find().ToList();
+        var index = CalculateAdbDeviceIndex(devices, strictLaunchTarget);
         return (new(devices), index);
     }
 
-    private int CalculateAdbDeviceIndex(IList<AdbDeviceInfo> devices)
+    private static bool IsNetworkAdbSerial(string? serial)
     {
-        if (CurrentDevice is AdbDeviceInfo info)
+        if (string.IsNullOrWhiteSpace(serial))
+            return false;
+
+        var separator = serial.LastIndexOf(':');
+        return separator > 0
+            && separator < serial.Length - 1
+            && int.TryParse(serial[(separator + 1)..], out var port)
+            && port is > 0 and <= 65535;
+    }
+
+    private int CalculateAdbDeviceIndex(IList<AdbDeviceInfo> devices, bool strictLaunchTarget = false)
+    {
+        var target = GetPreferredAdbTarget();
+        var launchIndex = GetPreferredEmulatorIndexFromLaunchConfig();
+        IList<AdbDeviceInfo> candidates = devices;
+        if (strictLaunchTarget && launchIndex >= 0)
         {
-            LoggerHelper.Info($"Current device: {JsonConvert.SerializeObject(info)}");
+            var launchedDeviceIndex = FindPreferredAdbDeviceIndexByLaunchConfig(devices);
+            if (launchedDeviceIndex >= 0)
+                return launchedDeviceIndex;
 
-            // 使用指纹匹配设备
-            var matchedDevices = devices
-                .Where(device => device.MatchesFingerprint(info))
-                .ToList();
-
-            LoggerHelper.Info($"Found {matchedDevices.Count} devices matching fingerprint");
-
-            // 多匹配时排序：先比AdbSerial前缀（冒号前），再比设备名称
-            if (matchedDevices.Any())
+            // A launch command explicitly naming another instance must never connect the old one.
+            if (target == null || !TryGetIndexFromConfig(target.Config, out var targetIndex)
+                || targetIndex != launchIndex)
             {
-                matchedDevices.Sort((a, b) =>
-                {
-                    var aPrefix = a.AdbSerial.Split(':', 2)[0];
-                    var bPrefix = b.AdbSerial.Split(':', 2)[0];
-                    int prefixCompare = string.Compare(aPrefix, bPrefix, StringComparison.Ordinal);
-                    return prefixCompare != 0 ? prefixCompare : string.Compare(a.Name, b.Name, StringComparison.Ordinal);
-                });
-                return devices.IndexOf(matchedDevices.First());
+                LoggerHelper.Info($"启动目标尚未出现：多开号={launchIndex}，不选择其他设备。");
+                return -1;
+            }
+
+            // Every device still reporting an instance index is another instance. Keep them out of the
+            // recovery below, and do not retain the target when one of them now answers on its address
+            // (e.g. a reused emulator port): connecting that address would reach the other instance.
+            candidates = devices.Where(device => !TryGetIndexFromConfig(device.Config, out _)).ToList();
+            if (devices.Any(device => TryGetIndexFromConfig(device.Config, out _) && IsSameAdbAddress(device, target)))
+            {
+                LoggerHelper.Info($"启动目标尚未出现：多开号={launchIndex}，已保存地址正被其他实例占用，不选择其他设备。");
+                return -1;
             }
         }
 
-        var config = Processor.InstanceConfiguration.GetValue(ConfigurationKeys.EmulatorConfig, string.Empty);
-        if (string.IsNullOrWhiteSpace(config)) return 0;
+        if (target != null)
+        {
+            var exact = candidates.FirstOrDefault(device => IsSameAdbAddress(device, target));
+            if (exact != null)
+                return devices.IndexOf(exact);
 
-        var targetNumber = ExtractNumberFromEmulatorConfig(config);
-        return devices.Select((d, i) =>
-                TryGetIndexFromConfig(d.Config, out var index) && index == targetNumber ? i : -1)
-            .FirstOrDefault(i => i >= 0);
+            var matched = Processor.InstanceConfiguration.GetValue(ConfigurationKeys.UseFingerprintMatching, true)
+                ? FindBestFingerprintMatchedAdbDevice(candidates, target)
+                : null;
+            if (matched != null)
+                return devices.IndexOf(matched);
+
+            // Retain the remembered target even for an empty scan; do not persist an unrelated device.
+            devices.Add(target);
+            LoggerHelper.Info($"已保存 ADB 目标暂未发现，保留离线目标：{DescribeAdbDeviceInfo(target)}");
+            return devices.Count - 1;
+        }
+
+        var preferredDeviceIndex = FindPreferredAdbDeviceIndexByLaunchConfig(devices);
+        return preferredDeviceIndex >= 0 ? preferredDeviceIndex : devices.Count > 0 ? 0 : -1;
+    }
+
+    private static bool IsSameAdbAddress(AdbDeviceInfo device, AdbDeviceInfo target) =>
+        string.Equals(device.AdbPath, target.AdbPath, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(device.AdbSerial, target.AdbSerial, StringComparison.OrdinalIgnoreCase);
+
+    private int FindPreferredAdbDeviceIndexByLaunchConfig(IList<AdbDeviceInfo> devices)
+    {
+        var targetIndex = GetPreferredEmulatorIndexFromLaunchConfig();
+        if (targetIndex < 0)
+        {
+            return -1;
+        }
+
+        for (var i = 0; i < devices.Count; i++)
+        {
+            if (TryGetIndexFromConfig(devices[i].Config, out var index) && index == targetIndex)
+            {
+                LoggerHelper.Info($"按启动参数优先匹配 ADB 设备成功：多开号={targetIndex}，设备={DescribeAdbDeviceInfo(devices[i])}");
+                return i;
+            }
+        }
+
+        LoggerHelper.Info($"启动参数已指定多开号={targetIndex}，但当前未找到相同多开号的 ADB 设备，将回退到上次连接设备匹配。");
+        return -1;
+    }
+
+    private AdbDeviceInfo? FindBestFingerprintMatchedAdbDevice(IEnumerable<AdbDeviceInfo> devices, AdbDeviceInfo savedDevice)
+    {
+        var matchedDevices = devices
+            .Where(device => device.MatchesFingerprint(savedDevice))
+            .ToList();
+
+        LoggerHelper.Info($"按指纹匹配到的设备数量：{matchedDevices.Count}");
+
+        if (matchedDevices.Count == 0)
+        {
+            return null;
+        }
+
+        matchedDevices.Sort((a, b) =>
+        {
+            var aPrefix = a.AdbSerial.Split(':', 2)[0];
+            var bPrefix = b.AdbSerial.Split(':', 2)[0];
+            var prefixCompare = string.Compare(aPrefix, bPrefix, StringComparison.Ordinal);
+            return prefixCompare != 0 ? prefixCompare : string.Compare(a.Name, b.Name, StringComparison.Ordinal);
+        });
+
+        return matchedDevices[0];
+    }
+
+    private int GetPreferredEmulatorIndexFromLaunchConfig()
+    {
+        var config = Processor.InstanceConfiguration.GetValue(ConfigurationKeys.EmulatorConfig, string.Empty);
+        return ExtractNumberFromEmulatorConfig(config);
     }
 
 
     public static int ExtractNumberFromEmulatorConfig(string emulatorConfig)
     {
-        var match = Regex.Match(emulatorConfig, @"\d+");
-
-        if (match.Success)
-        {
-            return int.Parse(match.Value);
-        }
-
-        return 0;
+        return MultiInstanceEditorDialogViewModel.TryExtractIndexFromEmulatorConfig(emulatorConfig);
     }
 
     private bool TryGetIndexFromConfig(string configJson, out int index)
@@ -934,64 +2349,276 @@ public partial class TaskQueueViewModel : ViewModelBase
     {
         port = -1;
         var parts = adbSerial.Split(':', 2); // 分割为IP和端口（最多分割1次）
-        LoggerHelper.Info(JsonConvert.SerializeObject(parts));
+        LoggerHelper.Info($"解析 ADB 序列号：raw={adbSerial}, segmentCount={parts.Length}");
         return parts.Length == 2 && int.TryParse(parts[1], out port);
     }
 
-    private (ObservableCollection<object> devices, int index) DetectWin32Windows()
+    private (ObservableCollection<object> devices, int index) DetectDesktopWindows(MaaControllerTypes controllerType)
     {
         Thread.Sleep(500);
         var windows = MaaProcessor.Toolkit.Desktop.Window.Find().Where(win => !string.IsNullOrWhiteSpace(win.Name)).ToList();
-        var (index, filtered) = CalculateWindowIndex(windows);
+        var (index, filtered) = CalculateWindowIndex(windows, controllerType);
         return (new(filtered), index);
     }
 
-    private (int index, List<DesktopWindowInfo> afterFiltered) CalculateWindowIndex(List<DesktopWindowInfo> windows)
+    private (ObservableCollection<object> devices, int index) DetectMacOsWindows(MaaControllerTypes controllerType)
     {
-        var controller = MaaProcessor.Interface?.Controller?
-            .FirstOrDefault(c => c.Type?.Equals("win32", StringComparison.OrdinalIgnoreCase) == true);
+        Thread.Sleep(500);
+        // Binding currently exposes macOS window discovery through the cross-platform Desktop.Window API.
+        var windows = MaaProcessor.Toolkit.Desktop.Window.Find()
+            .Where(window => window.Handle != IntPtr.Zero && !string.IsNullOrWhiteSpace(window.Name))
+            .ToList();
+        var (index, filtered) = CalculateWindowIndex(windows, controllerType);
+        var macOSWindows = filtered
+            .Select(window => new MacOSWindowInfo(checked((uint)(nuint)window.Handle), window.Name))
+            .Cast<object>();
+        return (new ObservableCollection<object>(macOSWindows), index);
+    }
 
-        if (controller?.Win32 == null)
-            return (windows.FindIndex(win => !string.IsNullOrWhiteSpace(win.Name)), windows);
+    private (ObservableCollection<object> devices, int index) DetectWlRootsSockets()
+    {
+        Thread.Sleep(500);
+        var sockets = MaaProcessor.Toolkit.Desktop.Window.Find()
+            .Select(window => window.Name?.Trim())
+            .Where(socket => !string.IsNullOrWhiteSpace(socket))
+            .Distinct(StringComparer.Ordinal)
+            .Select(socket => new WlRootsSocketInfo(socket!))
+            .Cast<object>()
+            .ToList();
+        var savedSocket = Processor.InstanceConfiguration.GetValue(
+            ConfigurationKeys.WlRootsSocketPath,
+            Processor.Config.WlRoots.SocketPath);
+        var index = sockets.FindIndex(socket => socket is WlRootsSocketInfo info
+            && string.Equals(info.SocketPath, savedSocket, StringComparison.Ordinal));
+        return (new ObservableCollection<object>(sockets), index >= 0 ? index : 0);
+    }
+
+    private (int index, List<DesktopWindowInfo> afterFiltered) CalculateWindowIndex(List<DesktopWindowInfo> windows, MaaControllerTypes controllerType)
+    {
+        var controller = GetSelectedControllerDefinition(controllerType);
+
+        if (controllerType == MaaControllerTypes.MacOS && controller?.MacOS == null
+            || controllerType == MaaControllerTypes.Gamepad && controller?.Gamepad == null
+            || controllerType == MaaControllerTypes.Win32 && controller?.Win32 == null)
+        {
+            var idx = MatchPreviousWindow(windows, controllerType);
+            return (idx >= 0 ? idx : Math.Max(0, windows.FindIndex(win => !string.IsNullOrWhiteSpace(win.Name))), windows);
+        }
 
         var filtered = windows.Where(win =>
             !string.IsNullOrWhiteSpace(win.Name)).ToList();
 
-        filtered = ApplyRegexFilters(filtered, controller.Win32);
-        return (filtered.Count > 0 ? filtered.IndexOf(filtered.First()) : 0, filtered.ToList());
+        filtered = controllerType switch
+        {
+            MaaControllerTypes.MacOS => ApplyRegexFilters(filtered, controller!.MacOS!),
+            MaaControllerTypes.Gamepad => ApplyRegexFilters(filtered, controller!.Gamepad!),
+            _ => ApplyRegexFilters(filtered, controller!.Win32!)
+        };
+
+        var matchedIdx = MatchPreviousWindow(filtered, controllerType);
+        return (matchedIdx >= 0 ? matchedIdx : (filtered.Count > 0 ? 0 : 0), filtered.ToList());
+    }
+
+    /// <summary>
+    /// 在窗口列表中匹配上次选中的窗口（优先 ClassName+Name 完全匹配，其次 ClassName 匹配）。
+    /// 当 CurrentDevice 为 null（启动初始化时）会从保存的配置中读取上次选中的窗口信息进行匹配，
+    /// 后续刷新时 CurrentDevice 已有值，不会走配置回退逻辑。
+    /// </summary>
+    private int MatchPreviousWindow(List<DesktopWindowInfo> windows, MaaControllerTypes controllerType)
+    {
+        if (windows.Count == 0)
+            return -1;
+
+        if (controllerType == MaaControllerTypes.MacOS)
+        {
+            if (CurrentDevice is MacOSWindowInfo currentMacOSWindow)
+            {
+                var currentMatch = windows.FindIndex(window =>
+                    checked((uint)(nuint)window.Handle) == currentMacOSWindow.WindowId);
+                if (currentMatch >= 0)
+                    return currentMatch;
+            }
+
+            var savedTitle = Processor.InstanceConfiguration.GetValue(ConfigurationKeys.DesktopWindowName, string.Empty);
+            return string.IsNullOrWhiteSpace(savedTitle)
+                ? -1
+                : windows.FindIndex(window => string.Equals(window.Name, savedTitle, StringComparison.Ordinal));
+        }
+
+        // 优先从内存中的当前设备匹配（用于同一会话内的刷新）
+        if (CurrentDevice is DesktopWindowInfo prev)
+        {
+            var exactMatch = windows.FindIndex(w =>
+                string.Equals(w.ClassName, prev.ClassName, StringComparison.Ordinal)
+                && string.Equals(w.Name, prev.Name, StringComparison.Ordinal));
+            if (exactMatch >= 0) return exactMatch;
+
+            var classMatch = windows.FindIndex(w =>
+                string.Equals(w.ClassName, prev.ClassName, StringComparison.Ordinal));
+            if (classMatch >= 0) return classMatch;
+
+            return -1;
+        }
+
+        // 从保存的配置中匹配（用于启动后初始化，CurrentDevice 尚为 null）
+        var savedClassName = Processor.InstanceConfiguration.GetValue(ConfigurationKeys.DesktopWindowClassName, string.Empty);
+        var savedWindowName = Processor.InstanceConfiguration.GetValue(ConfigurationKeys.DesktopWindowName, string.Empty);
+
+        if (!string.IsNullOrEmpty(savedClassName))
+        {
+            var exactMatch = windows.FindIndex(w =>
+                string.Equals(w.ClassName, savedClassName, StringComparison.Ordinal)
+                && string.Equals(w.Name, savedWindowName, StringComparison.Ordinal));
+            if (exactMatch >= 0) return exactMatch;
+
+            var classMatch = windows.FindIndex(w =>
+                string.Equals(w.ClassName, savedClassName, StringComparison.Ordinal));
+            if (classMatch >= 0) return classMatch;
+        }
+
+        return -1;
     }
 
 
     private List<DesktopWindowInfo> ApplyRegexFilters(List<DesktopWindowInfo> windows, MaaInterface.MaaResourceControllerWin32 win32)
+        => ApplyRegexFilters(windows, win32.ClassRegex, win32.WindowRegex);
+
+    private List<DesktopWindowInfo> ApplyRegexFilters(List<DesktopWindowInfo> windows, MaaInterface.MaaResourceControllerMacOS macOS)
+    {
+        if (string.IsNullOrWhiteSpace(macOS.TitleRegex))
+            return windows;
+
+        var titleRegex = new Regex(macOS.TitleRegex);
+        return windows.Where(window => titleRegex.IsMatch(window.Name)).ToList();
+    }
+
+    private List<DesktopWindowInfo> ApplyRegexFilters(List<DesktopWindowInfo> windows, MaaInterface.MaaResourceControllerGamepad gamepad)
+        => ApplyRegexFilters(windows, gamepad.ClassRegex, gamepad.WindowRegex);
+
+    private List<DesktopWindowInfo> ApplyRegexFilters(List<DesktopWindowInfo> windows, string? classRegex, string? windowRegex)
     {
         var filtered = windows;
-        if (!string.IsNullOrWhiteSpace(win32.WindowRegex))
+        if (!string.IsNullOrWhiteSpace(windowRegex))
         {
-            var regex = new Regex(win32.WindowRegex);
+            var regex = new Regex(windowRegex);
             filtered = filtered.Where(w => regex.IsMatch(w.Name)).ToList();
         }
 
-        if (!string.IsNullOrWhiteSpace(win32.ClassRegex))
+        if (!string.IsNullOrWhiteSpace(classRegex))
         {
-            var regex = new Regex(win32.ClassRegex);
+            var regex = new Regex(classRegex);
             filtered = filtered.Where(w => regex.IsMatch(w.ClassName)).ToList();
         }
         return filtered;
     }
 
-    private void UpdateDeviceList(ObservableCollection<object> devices, int index)
+    private bool UpdateDeviceList(ObservableCollection<object> devices, int index, long selectionVersion,
+        bool strictLaunchTarget = false, CancellationToken token = default)
     {
         // 使用同步方式更新设备列表，确保在 AutoDetectDevice 返回前设备已更新
         // 这对于 Win32 连接失败后重试时正确检测窗口至关重要
         //DispatcherHelper.RunOnMainThread 已经是同步的（使用 Dispatcher.UIThread.Invoke）
-        DispatcherHelper.RunOnMainThread(() =>
+        return DispatcherHelper.RunOnMainThread(() =>
         {
-            Devices = devices;
-            if (devices.Count > index)
-                CurrentDevice = devices[index];
-            else
-                CurrentDevice = null;
+            // A newer refresh cancels this scan before starting its own. Re-check on the UI thread: this commit
+            // may have waited behind that refresh (e.g. one running synchronously on the UI thread) and is stale.
+            if (!IsCurrentAdbSelectionVersion(selectionVersion) || token.IsCancellationRequested)
+                return false;
+            _suppressAutoConnect = true;
+            try
+            {
+                if (CurrentController == MaaControllerTypes.Adb && strictLaunchTarget
+                    && (GetPreferredEmulatorIndexFromLaunchConfig() >= 0 || _customAdbTarget != null))
+                {
+                    // Discovery already resolved the explicit launch index or remembered target,
+                    // including fingerprint recovery and retaining an offline device.
+                    var selected = index >= 0 && index < devices.Count ? devices[index] as AdbDeviceInfo : null;
+
+                    if (selected == null)
+                    {
+                        ClearActiveAdbDeviceConfig();
+                        if (devices.Count == 0)
+                            SetEmptyDeviceState();
+                        else
+                        {
+                            Devices = devices;
+                            CurrentDevice = null;
+                        }
+                    }
+                    else
+                    {
+                        if (_customAdbTarget is { } customParameters
+                            && string.Equals(selected.AdbPath, customParameters.AdbPath, StringComparison.OrdinalIgnoreCase)
+                            && string.Equals(selected.AdbSerial, customParameters.AdbSerial, StringComparison.OrdinalIgnoreCase))
+                        {
+                            devices[devices.IndexOf(selected)] = customParameters;
+                            selected = customParameters;
+                        }
+                        if (_customAdbTarget != null)
+                            _customAdbTarget = selected;
+                        Devices = devices;
+                        CurrentDevice = selected;
+                    }
+                }
+                else if (CurrentController == MaaControllerTypes.Adb && GetPreferredAdbTarget() is { } customTarget)
+                {
+                    var discovered = devices.OfType<AdbDeviceInfo>().ToList();
+                    var exactMatch = discovered.FirstOrDefault(device =>
+                        string.Equals(device.AdbPath, customTarget.AdbPath, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(device.AdbSerial, customTarget.AdbSerial, StringComparison.OrdinalIgnoreCase));
+                    var selected = customTarget;
+                    if (exactMatch != null)
+                    {
+                        if (_customAdbTarget != null)
+                            devices[devices.IndexOf(exactMatch)] = customTarget;
+                        else
+                            selected = exactMatch;
+                    }
+                    else
+                    {
+                        var fingerprintMatch = Processor.InstanceConfiguration.GetValue(ConfigurationKeys.UseFingerprintMatching, true)
+                            ? FindBestFingerprintMatchedAdbDevice(discovered, customTarget)
+                            : null;
+                        if (fingerprintMatch != null)
+                            selected = fingerprintMatch;
+                        else
+                            devices.Add(customTarget);
+                    }
+
+                    if (_customAdbTarget != null)
+                        _customAdbTarget = selected;
+                    Devices = devices;
+                    CurrentDevice = selected;
+                }
+                else if (devices.Count == 0)
+                {
+                    SetEmptyDeviceState();
+                }
+                else
+                {
+                    Devices = devices;
+                    if (CurrentController == MaaControllerTypes.Adb && _lockCurrentAdbSelectionDuringRecovery)
+                    {
+                        LoggerHelper.Info("恢复已保存模拟器期间仅刷新设备列表，保留当前选中目标不变。");
+                    }
+                    else
+                    {
+                        CurrentDevice = index >= 0 && index < devices.Count ? devices[index] : null;
+                    }
+                }
+            }
+            finally
+            {
+                _suppressAutoConnect = false;
+            }
+            return true;
         });
+    }
+
+    public MaaInterface.MaaResourceController? GetSelectedControllerDefinition(MaaControllerTypes controllerType)
+    {
+        return MaaInterfaceActivationHelper.ResolveControllerDefinition(
+            MaaProcessor.Interface?.Controller, controllerType, _savedControllerName);
     }
 
     private void HandleControllerSettings(MaaControllerTypes controllerType)
@@ -999,15 +2626,31 @@ public partial class TaskQueueViewModel : ViewModelBase
         if (controllerType == MaaControllerTypes.PlayCover)
             return;
 
-        var controller = MaaProcessor.Interface?.Controller?
-            .FirstOrDefault(c => c.Type?.Equals(controllerType.ToJsonKey(), StringComparison.OrdinalIgnoreCase) == true);
+        // 同一控制器只应用一次 interface.json 的设置，避免每次刷新都覆盖用户配置
+        var controllerName = NormalizeControllerName(GetCurrentControllerName());
+        var controller = GetSelectedControllerDefinition(controllerType);
+        var settingsKey = (controllerType, controllerName);
+        if (_lastAppliedControllerSettingsKey is { } applied
+            && applied.Type == settingsKey.controllerType
+            && string.Equals(applied.Name, settingsKey.controllerName, StringComparison.OrdinalIgnoreCase))
+            return;
 
         if (controller == null) return;
+        _lastAppliedControllerSettingsKey = settingsKey;
+
+        if (controllerType == MaaControllerTypes.WlRoots)
+        {
+            Processor.Config.WlRoots.UseWin32VirtualKeyCodes = controller.WlRoots?.UseWin32VkCode ?? false;
+            return;
+        }
 
         var isAdb = controllerType == MaaControllerTypes.Adb;
         HandleInputSettings(controller, isAdb);
         HandleScreenCapSettings(controller, isAdb);
     }
+
+    private static string? NormalizeControllerName(string? name) =>
+        MaaInterfaceActivationHelper.NormalizeControllerName(name);
 
     private void HandleInputSettings(MaaInterface.MaaResourceController controller, bool isAdb)
     {
@@ -1026,6 +2669,22 @@ public partial class TaskQueueViewModel : ViewModelBase
         }
         else
         {
+            if (controller.ControllerType == MaaControllerTypes.MacOS)
+            {
+                var macOSInput = ParseMacOSInputMethod(controller.MacOS?.Input);
+                if (macOSInput != null)
+                    Instances.ConnectSettingsUserControlModel.MacOSControlInputType = macOSInput.Value;
+                return;
+            }
+
+            if (controller.ControllerType == MaaControllerTypes.Gamepad)
+            {
+                var gamepadType = ParseGamepadType(controller.Gamepad?.GamepadType);
+                if (gamepadType != null)
+                    Instances.ConnectSettingsUserControlModel.GamepadType = gamepadType.Value;
+                return;
+            }
+
             var mouse = controller.Win32?.Mouse;
             if (mouse != null)
             {
@@ -1079,21 +2738,23 @@ public partial class TaskQueueViewModel : ViewModelBase
             16 => Win32InputMethod.PostThreadMessage,
             32 => Win32InputMethod.SendMessageWithCursorPos,
             64 => Win32InputMethod.PostMessageWithCursorPos,
+            128 => Win32InputMethod.SendMessageWithWindowPos,
+            256 => Win32InputMethod.PostMessageWithWindowPos,
             _ => null
         };
     }
 
     /// <summary>
-    /// 解析 Win32ScreencapMethod，支持旧版 long 格式和新版 string 格式
+    /// 解析 Win32ScreencapMethods，支持旧版 long 格式和新版 string 格式
     /// </summary>
-    private static Win32ScreencapMethod? ParseWin32ScreencapMethod(object? value)
+    private static Win32ScreencapMethods? ParseWin32ScreencapMethods(object? value)
     {
         if (value == null) return null;
 
         // 新版 string 格式（枚举名）
         if (value is string strValue)
         {
-            if (Enum.TryParse<Win32ScreencapMethod>(strValue, ignoreCase: true, out var result))
+            if (Enum.TryParse<Win32ScreencapMethods>(strValue, ignoreCase: true, out var result))
                 return result;
             return null;
         }
@@ -1102,14 +2763,61 @@ public partial class TaskQueueViewModel : ViewModelBase
         var longValue = Convert.ToInt64(value);
         return longValue switch
         {
-            1 => Win32ScreencapMethod.GDI,
-            2 => Win32ScreencapMethod.FramePool,
-            4 => Win32ScreencapMethod.DXGI_DesktopDup,
-            8 => Win32ScreencapMethod.DXGI_DesktopDup_Window,
-            16 => Win32ScreencapMethod.PrintWindow,
-            32 => Win32ScreencapMethod.ScreenDC,
+            1 => Win32ScreencapMethods.GDI,
+            2 => Win32ScreencapMethods.FramePool,
+            4 => Win32ScreencapMethods.DXGI_DesktopDup,
+            8 => Win32ScreencapMethods.DXGI_DesktopDup_Window,
+            16 => Win32ScreencapMethods.PrintWindow,
+            32 => Win32ScreencapMethods.ScreenDC,
             _ => null
         };
+    }
+
+    private static MacOSInputMethod? ParseMacOSInputMethod(object? value)
+    {
+        if (value == null) return null;
+
+        if (value is string strValue)
+        {
+            if (Enum.TryParse<MacOSInputMethod>(strValue, ignoreCase: true, out var result))
+                return result;
+            return null;
+        }
+
+        var longValue = Convert.ToUInt64(value);
+        return longValue switch
+        {
+            1 => MacOSInputMethod.GlobalEvent,
+            2 => MacOSInputMethod.PostToPid,
+            _ => null
+        };
+    }
+
+    private static MacOSScreencapMethod? ParseMacOSScreencapMethod(object? value)
+    {
+        if (value == null) return null;
+
+        if (value is string strValue)
+        {
+            if (Enum.TryParse<MacOSScreencapMethod>(strValue, ignoreCase: true, out var result))
+                return result;
+            return null;
+        }
+
+        return Convert.ToUInt64(value) == 1 ? MacOSScreencapMethod.ScreenCaptureKit : null;
+    }
+
+    private static GamepadType? ParseGamepadType(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return null;
+        if (value == "0")
+            return GamepadType.Xbox360;
+        if (value == "1")
+            return GamepadType.DualShock4;
+        if (value.Equals("DS4", StringComparison.OrdinalIgnoreCase))
+            return GamepadType.DualShock4;
+        return Enum.TryParse<GamepadType>(value, true, out var result) && Enum.IsDefined(result) ? result : null;
     }
 
     private void HandleScreenCapSettings(MaaInterface.MaaResourceController controller, bool isAdb)
@@ -1132,17 +2840,34 @@ public partial class TaskQueueViewModel : ViewModelBase
         }
         else
         {
+            if (controller.ControllerType == MaaControllerTypes.MacOS)
+            {
+                var macOSScreencap = ParseMacOSScreencapMethod(controller.MacOS?.ScreenCap);
+                if (macOSScreencap != null)
+                    Instances.ConnectSettingsUserControlModel.MacOSControlScreenCapType = macOSScreencap.Value;
+                return;
+            }
+
+
+            if (controller.ControllerType == MaaControllerTypes.Gamepad)
+            {
+                var gamepadScreencap = ParseWin32ScreencapMethods(controller.Gamepad?.ScreenCap);
+                if (gamepadScreencap != null)
+                    Instances.ConnectSettingsUserControlModel.GamepadControlScreenCapType = gamepadScreencap.Value;
+                return;
+            }
+
             var screenCap = controller.Win32?.ScreenCap;
             if (screenCap == null) return;
-            var parsed = ParseWin32ScreencapMethod(screenCap);
+            var parsed = ParseWin32ScreencapMethods(screenCap);
             if (parsed != null)
                 Instances.ConnectSettingsUserControlModel.Win32ControlScreenCapType = parsed.Value;
         }
     }
 
-    private void UpdateConnectionStatus(bool hasDevices, MaaControllerTypes controllerType)
+    private void UpdateConnectionStatus(bool hasDevices, MaaControllerTypes controllerType, bool showToast = true)
     {
-        if (!hasDevices)
+        if (!hasDevices && showToast)
         {
             var isAdb = controllerType == MaaControllerTypes.Adb;
             ToastHelper.Info((
@@ -1165,6 +2890,7 @@ public partial class TaskQueueViewModel : ViewModelBase
         {
             MaaControllerTypes.Adb => LangKeys.Emulator,
             MaaControllerTypes.Win32 => LangKeys.Window,
+            MaaControllerTypes.MacOS => LangKeys.Window,
             MaaControllerTypes.PlayCover => LangKeys.TabPlayCover,
             _ => LangKeys.Window
         };
@@ -1173,117 +2899,78 @@ public partial class TaskQueueViewModel : ViewModelBase
             targetKey.ToLocalization(),
             ex.Message));
 
-        LoggerHelper.Error(ex);
+        LoggerHelper.Error($"读取{targetKey.ToLocalization()}配置失败：{ex.Message}", ex);
     }
 
-    public void TryReadAdbDeviceFromConfig(bool inTask = true, bool refresh = false, bool allowAutoDetect = true)
+    public void TryReadAdbDeviceFromConfig(bool inTask = true, bool refresh = false, bool allowAutoDetect = true, bool showToast = true, bool strictLaunchTarget = false)
     {
+        var selectionVersion = GetAdbSelectionSnapshot().Version;
         if (CurrentController == MaaControllerTypes.PlayCover)
         {
             SetConnected(false);
             return;
         }
 
-        var rememberAdb = Processor.InstanceConfiguration.GetValue(ConfigurationKeys.RememberAdb, true);
-        var hasSavedDevice = Processor.InstanceConfiguration.TryGetValue(
-            ConfigurationKeys.AdbDevice,
-            out AdbDeviceInfo savedDeviceFromConfig,
-            new UniversalEnumConverter<AdbInputMethods>(),
-            new UniversalEnumConverter<AdbScreencapMethods>());
-
-        if (!allowAutoDetect)
+        var preferredTarget = CurrentController == MaaControllerTypes.Adb ? GetPreferredAdbTarget() : null;
+        // With discovery disabled, a strict launch still scans to recover a remembered target whose address
+        // changed across the restart. Without one there is nothing to recover, so never pick a device.
+        if (!allowAutoDetect && (preferredTarget == null || !strictLaunchTarget))
         {
-            if (CurrentController != MaaControllerTypes.Adb
-                || !rememberAdb
-                || !hasSavedDevice)
-            {
-                DispatcherHelper.RunOnMainThread(() =>
-                {
-                    Devices = [];
-                    CurrentDevice = null;
-                });
-                return;
-            }
-
             DispatcherHelper.RunOnMainThread(() =>
             {
-                Devices = [savedDeviceFromConfig];
-                CurrentDevice = savedDeviceFromConfig;
-            });
-            ChangedDevice(savedDeviceFromConfig);
-            return;
-        }
-
-        if (CurrentController != MaaControllerTypes.Adb
-            || !rememberAdb
-            || !hasSavedDevice)
-        {
-            _refreshCancellationTokenSource?.Cancel();
-            _refreshCancellationTokenSource = new CancellationTokenSource();
-            if (inTask)
-                TaskManager.RunTask(() => AutoDetectDevice(_refreshCancellationTokenSource.Token), name: "刷新设备");
-            else
-                AutoDetectDevice(_refreshCancellationTokenSource.Token);
-            return;
-        }
-        // 检查是否启用指纹匹配功能
-        var useFingerprintMatching = Processor.InstanceConfiguration.GetValue(ConfigurationKeys.UseFingerprintMatching, true);
-
-        if (useFingerprintMatching)
-        {
-            // 使用指纹匹配设备，而不是直接使用保存的设备信息
-            // 因为雷电模拟器等的AdbSerial每次启动都会变化
-            LoggerHelper.Info("Reading saved ADB device from configuration, using fingerprint matching.");
-            LoggerHelper.Info($"Saved device fingerprint: {savedDeviceFromConfig.GenerateDeviceFingerprint()}");
-
-            // 搜索当前可用的设备
-            var currentDevices = MaaProcessor.Toolkit.AdbDevice.Find();
-
-            // 尝试通过指纹匹配找到对应的设备（当任一方index为-1时不比较index）
-            AdbDeviceInfo? matchedDevice = null;
-            foreach (var device in currentDevices)
-            {
-                if (device.MatchesFingerprint(savedDeviceFromConfig))
+                if (!IsCurrentAdbSelectionVersion(selectionVersion))
+                    return;
+                _suppressAutoConnect = true;
+                try
                 {
-                    matchedDevice = device;
-                    LoggerHelper.Info($"Found matching device by fingerprint: {device.Name} ({device.AdbSerial})");
-                    break;
+                    if (preferredTarget == null)
+                        SetEmptyDeviceState(MaaControllerTypes.Adb);
+                    else
+                    {
+                        Devices = [preferredTarget];
+                        CurrentDevice = preferredTarget;
+                    }
                 }
-            }
-
-            if (matchedDevice != null)
-            {
-                // 使用新搜索到的设备信息（AdbSerial等可能已更新）
-                DispatcherHelper.RunOnMainThread(() =>
+                finally
                 {
-                    Devices = new ObservableCollection<object>(currentDevices);
-                    CurrentDevice = matchedDevice;
-                });
-                ChangedDevice(matchedDevice);
-            }
-            else
-            {
-                // 未匹配到在线设备时，保持使用配置中的目标设备，避免误切到其他在线设备
-                LoggerHelper.Info("No matching device found by fingerprint, keep configured device selection.");
-                DispatcherHelper.RunOnMainThread(() =>
-                {
-                    Devices = [savedDeviceFromConfig];
-                    CurrentDevice = savedDeviceFromConfig;
-                });
-                ChangedDevice(savedDeviceFromConfig);
-            }
+                    _suppressAutoConnect = false;
+                }
+            });
+            return;
         }
-        else
+
+        // Publish the remembered target before scheduling discovery. The startup connection
+        // queue may otherwise overtake the scan and attempt to connect an empty serial.
+        if (preferredTarget is { } rememberedTarget)
         {
-            // 不使用指纹匹配，直接使用保存的设备信息
-            LoggerHelper.Info("Reading saved ADB device from configuration, fingerprint matching disabled.");
             DispatcherHelper.RunOnMainThread(() =>
             {
-                Devices = [savedDeviceFromConfig];
-                CurrentDevice = savedDeviceFromConfig;
+                if (!IsCurrentAdbSelectionVersion(selectionVersion) || CurrentDevice != null)
+                    return;
+                _suppressAutoConnect = true;
+                try
+                {
+                    Devices = [rememberedTarget];
+                    CurrentDevice = rememberedTarget;
+                }
+                finally
+                {
+                    _suppressAutoConnect = false;
+                }
             });
-            ChangedDevice(savedDeviceFromConfig);
         }
+
+        // Startup, recovery and ordinary refresh all use the same target selection policy.
+        if (!IsCurrentAdbSelectionVersion(selectionVersion))
+            return;
+        _refreshCancellationTokenSource?.Cancel();
+        _refreshCancellationTokenSource = new CancellationTokenSource();
+        var detectionToken = _refreshCancellationTokenSource.Token;
+        if (inTask)
+            TaskManager.RunTask(() => AutoDetectDevice(detectionToken, showToast, strictLaunchTarget, selectionVersion),
+                detectionToken, name: "刷新设备");
+        else
+            AutoDetectDevice(detectionToken, showToast, strictLaunchTarget, selectionVersion);
     }
 
     #endregion
@@ -1292,15 +2979,26 @@ public partial class TaskQueueViewModel : ViewModelBase
 
     [ObservableProperty] private ObservableCollection<MaaInterface.MaaInterfaceResource> _currentResources = [];
     private string _currentResource = string.Empty;
+    private bool _isRefreshingResourceSelection;
+    private bool _isChangingControllerResource;
+    private string? _pendingResourceSelection;
 
     public string CurrentResource
     {
         get => _currentResource;
         set
         {
-            if (!string.IsNullOrWhiteSpace(value))
+            // 标签页重新挂载下拉框时也会回写空值；有资源列表时，空值不是可选项。
+            if (string.IsNullOrWhiteSpace(value) && !string.IsNullOrWhiteSpace(_currentResource)
+                && (_isRefreshingResourceSelection || CurrentResources.Count > 0))
             {
-                value = NormalizeResourceName(value);
+                return;
+            }
+
+            if (_isRefreshingResourceSelection && !string.IsNullOrWhiteSpace(_pendingResourceSelection)
+                && !string.Equals(value, _pendingResourceSelection, StringComparison.Ordinal))
+            {
+                return;
             }
 
             if (string.Equals(_currentResource, value, StringComparison.Ordinal))
@@ -1308,13 +3006,15 @@ public partial class TaskQueueViewModel : ViewModelBase
                 return;
             }
 
-            if (!string.IsNullOrWhiteSpace(value) && !IsRunning)
+            if (!string.IsNullOrWhiteSpace(value) && !_isChangingControllerResource)
             {
-                Processor.SetTasker();
+                // SetTasker 内部会同步等待旧 Tasker 停止，移到后台线程避免阻塞 UI
+                ResetTaskerInBackground();
             }
 
             SetNewProperty(ref _currentResource, value);
             Processor.InstanceConfiguration.SetValue(ConfigurationKeys.Resource, value);
+            LogUiStateChange("ChangeResource", $"当前资源变更：resource={value}, controller={CurrentController}");
 
             if (!string.IsNullOrWhiteSpace(value))
             {
@@ -1324,53 +3024,78 @@ public partial class TaskQueueViewModel : ViewModelBase
             {
                 UpdateTasksForResource(null);
             }
+
+            RefreshPresets();
         }
     }
 
-    private string NormalizeResourceName(string value)
+    public void PersistConfigurationState()
     {
-        if (string.IsNullOrWhiteSpace(value))
-            return value;
+        var instanceConfig = Processor.InstanceConfiguration;
 
-        if (CurrentResources.Count > 0)
+        instanceConfig.SetValue(ConfigurationKeys.CurrentController, CurrentController);
+        instanceConfig.SetValue(ConfigurationKeys.CurrentControllerName, GetCurrentControllerName() ?? string.Empty);
+
+        if (!string.IsNullOrWhiteSpace(CurrentResource))
         {
-            var byName = CurrentResources.FirstOrDefault(r => r.Name == value);
-            if (byName?.Name != null)
-                return byName.Name;
-
-            var byDisplay = CurrentResources.FirstOrDefault(r =>
-                string.Equals(r.DisplayName, value, StringComparison.OrdinalIgnoreCase));
-            if (byDisplay?.Name != null)
-                return byDisplay.Name;
+            instanceConfig.SetValue(ConfigurationKeys.Resource, CurrentResource);
         }
 
-        var interfaceResources = MaaProcessor.Interface?.Resources?.Values;
-        if (interfaceResources == null)
-            return value;
-
-        var byInterfaceName = interfaceResources.FirstOrDefault(r => r.Name == value);
-        if (byInterfaceName?.Name != null)
-            return byInterfaceName.Name;
-
-        foreach (var resource in interfaceResources)
-        {
-            var displayName = LanguageHelper.GetLocalizedDisplayName(resource.Label, resource.Name ?? string.Empty);
-            if (string.Equals(displayName, value, StringComparison.OrdinalIgnoreCase))
-                return resource.Name ?? value;
-        }
-
-        return value;
+        TrySaveTaskItems();
     }
+
+    /// <summary>
+    /// 判断是否为真正的资源选项项（排除全局选项项和控制器选项项）
+    /// </summary>
+    private static bool IsRealResourceOptionItem(DragItemViewModel item) =>
+        item.IsResourceOptionItem &&
+        item.ResourceItem?.Name != "__GlobalOption__" &&
+        item.ResourceItem?.Name?.StartsWith("__ControllerOption__") != true &&
+        item.ResourceItem?.Name?.StartsWith("__Setting__") != true;
 
     /// <summary>
     /// 根据当前资源更新任务列表的可见性和资源选项项
     /// </summary>
     /// <param name="resourceName">资源包名称</param>
-    public void UpdateTasksForResource(string? resourceName) => DispatcherHelper.RunOnMainThread(() =>
+    public void UpdateTasksForResource(string? resourceName)
     {
-        UpdateResourceOptionItem(CurrentResources.FirstOrDefault(r => r.Name == resourceName));
+        // 查找当前资源
+        var currentResource = CurrentResources.FirstOrDefault(r => r.Name == resourceName);
+        var hasResourceOption = currentResource?.Option != null && currentResource.Option.Count > 0;
 
-        // 更新每个任务的资源/控制器支持状态
+        // 只查找真正的资源选项项（排除全局选项项和控制器选项项）
+        var existingResourceOptionItem = TaskItemViewModels.FirstOrDefault(IsRealResourceOptionItem);
+
+        if (existingResourceOptionItem != null && (!hasResourceOption || existingResourceOptionItem.ResourceItem?.Name != resourceName))
+        {
+            existingResourceOptionItem.EnableSetting = false;
+            TaskItemViewModels.Remove(existingResourceOptionItem);
+            existingResourceOptionItem = null;
+        }
+
+        if (hasResourceOption && existingResourceOptionItem == null)
+        {
+            var definition = currentResource!;
+            var row = CreateScopeItem(new()
+            {
+                Name = definition.Name, Option = definition.Option, Label = definition.Label,
+                Description = definition.Description, Icon = definition.Icon,
+                ResolvedIcon = definition.ResolvedIcon, HasIcon = definition.HasIcon
+            }, MaaProcessor.Interface);
+            TaskItemViewModels.Insert(FindResourceOptionInsertIndex(), row);
+            existingResourceOptionItem = row;
+        }
+        CurrentResourceOptionRow = existingResourceOptionItem;
+        if (existingResourceOptionItem?.EnableSetting == true)
+        {
+            existingResourceOptionItem.EnableSetting = false;
+            existingResourceOptionItem.EnableSetting = true;
+        }
+
+        // 更新控制器选项项（切换控制器时移除旧的、添加新的）
+        UpdateControllerOptionItemInList();
+
+        // 更新每个任务的资源/控制器支持状态，并刷新已打开的设置面板
         var currentControllerName = GetCurrentControllerName();
         foreach (var task in TaskItemViewModels)
         {
@@ -1378,94 +3103,99 @@ public partial class TaskQueueViewModel : ViewModelBase
             {
                 task.UpdateResourceSupport(resourceName);
                 task.UpdateControllerSupport(currentControllerName);
+
+                // 如果设置面板已打开，强制重建以反映新的资源/控制器过滤
+                if (task.EnableSetting)
+                {
+                    task.EnableSetting = false;
+                    task.EnableSetting = true;
+                }
             }
         }
-    });
-
-    private void UpdateResourceOptionItem(MaaInterface.MaaInterfaceResource? resource)
-    {
-        List<MaaInterface.MaaInterfaceSelectOption>? options = null;
-        if (resource != null)
-            ResourceOptions.TryGetValue(resource.Name ?? string.Empty, out options);
-
-        var existingItem = TaskItemViewModels.FirstOrDefault(t => t.IsResourceOptionItem);
-        var hasPanelOptions = options?.Any(option => !TaskLoader.IsInlineResourceOption(option)) == true;
-        if (existingItem != null && (!hasPanelOptions
-            || existingItem.ResourceItem?.Name != resource?.Name
-            || !ReferenceEquals(existingItem.ResourceOptions, options)))
-        {
-            if (existingItem.EnableSetting)
-                existingItem.EnableSetting = false;
-            TaskItemViewModels.Remove(existingItem);
-            existingItem = null;
-        }
-
-        if (hasPanelOptions && existingItem == null && resource != null && options != null)
-            TaskItemViewModels.Insert(0, new DragItemViewModel(resource, options) { OwnerViewModel = this, IsVisible = true });
-
-        CurrentResourceOptions = options;
     }
 
-    private Dictionary<string, List<MaaInterface.MaaInterfaceSelectOption>>? _resourceOptions;
-    private Dictionary<string, List<MaaInterface.MaaInterfaceSelectOption>> ResourceOptions =>
-        _resourceOptions ??= LoadResourceOptions();
-
-    [ObservableProperty] private List<MaaInterface.MaaInterfaceSelectOption>? _currentResourceOptions;
-
-    internal void ResetResourceOptions() => _resourceOptions = null;
-
-    private Dictionary<string, List<MaaInterface.MaaInterfaceSelectOption>> LoadResourceOptions()
+    public void RefreshTaskSupportForCurrentContext(DragItemViewModel task)
     {
-        var options = new Dictionary<string, List<MaaInterface.MaaInterfaceSelectOption>>();
-        var maaInterface = MaaProcessor.Interface;
-        if (maaInterface == null || !maaInterface.Resources.Values.Any(resource => resource.Option is { Count: > 0 }))
-            return options;
-
-        var saved = Processor.InstanceConfiguration.GetValue(
-            ConfigurationKeys.ResourceOptionItems, new Dictionary<string, List<MaaInterface.MaaInterfaceSelectOption>>());
-        foreach (var resource in maaInterface.Resources.Values)
+        if (task.IsResourceOptionItem)
         {
-            var name = resource.Name ?? string.Empty;
-            saved.TryGetValue(name, out var savedOptions);
-            var resourceOptions = TaskLoader.CreateResourceOptions(resource, maaInterface, savedOptions);
-            if (resourceOptions.Count > 0)
-                options[name] = resourceOptions;
-        }
-
-        return options;
-    }
-
-    internal void SaveResourceOptionConfiguration(string resourceName, List<MaaInterface.MaaInterfaceSelectOption> options,
-        MaaInterface.MaaInterfaceSelectOption? linkedOption = null)
-    {
-        if (!ResourceOptions.TryGetValue(resourceName, out var currentOptions) || !ReferenceEquals(options, currentOptions))
             return;
-
-        var config = Processor.InstanceConfiguration;
-        var saved = new Dictionary<string, List<MaaInterface.MaaInterfaceSelectOption>>(
-            config.GetValue(ConfigurationKeys.ResourceOptionItems, new Dictionary<string, List<MaaInterface.MaaInterfaceSelectOption>>()));
-        saved[resourceName] = options.Select(TaskLoader.CloneResourceOption).ToList();
-
-        if (linkedOption is { Data: { } data })
-        {
-            foreach (var (name, otherOptions) in ResourceOptions)
-            {
-                if (name == resourceName) continue;
-
-                var match = otherOptions.FirstOrDefault(option => option.Name == linkedOption.Name);
-                if (match == null) continue;
-
-                match.Data = new Dictionary<string, string?>(data);
-                match.PipelineOverride = "{}";
-
-                saved.TryGetValue(name, out var savedOptions);
-                var updatedOptions = savedOptions?.Where(option => option.Name != match.Name).ToList() ?? [];
-                updatedOptions.Add(TaskLoader.CloneResourceOption(match));
-                saved[name] = updatedOptions;
-            }
         }
 
-        config.SetValue(ConfigurationKeys.ResourceOptionItems, saved);
+        task.UpdateResourceSupport(CurrentResource);
+        task.UpdateControllerSupport(GetCurrentControllerName());
+    }
+
+    /// <summary>
+    /// 计算资源选项项的插入位置（在全局选项项之后）
+    /// </summary>
+    private int FindResourceOptionInsertIndex()
+    {
+        var globalItem = TaskItemViewModels.FirstOrDefault(t =>
+            t.IsResourceOptionItem && t.ResourceItem?.Name == "__GlobalOption__");
+        return globalItem != null ? TaskItemViewModels.IndexOf(globalItem) + 1 : 0;
+    }
+
+    /// <summary>
+    /// 更新控制器选项项：移除不匹配当前控制器的旧项，添加当前控制器的新项
+    /// </summary>
+    private void UpdateControllerOptionItemInList()
+    {
+        var currentControllerName = GetCurrentControllerName();
+        var expectedSyntheticName = string.IsNullOrWhiteSpace(currentControllerName)
+            ? null
+            : $"__ControllerOption__{currentControllerName}";
+
+        // 移除所有不匹配当前控制器的控制器选项项，记录是否有项正在显示设置面板
+        var hadEnabledSetting = false;
+        var staleItems = TaskItemViewModels
+            .Where(t => t.IsResourceOptionItem &&
+                        t.ResourceItem?.Name?.StartsWith("__ControllerOption__") == true &&
+                        t.ResourceItem?.Name != expectedSyntheticName)
+            .ToList();
+        foreach (var item in staleItems)
+        {
+            if (item.EnableSetting)
+            {
+                hadEnabledSetting = true;
+                item.EnableSetting = false;
+            }
+            TaskItemViewModels.Remove(item);
+        }
+
+        if (expectedSyntheticName == null) return;
+
+        // 已存在则检查是否需要刷新（控制器未变但资源变化时可能需要重建面板）
+        var existingControllerItem = TaskItemViewModels.FirstOrDefault(t =>
+            t.IsResourceOptionItem && t.ResourceItem?.Name == expectedSyntheticName);
+        if (existingControllerItem != null)
+        {
+            if (existingControllerItem.EnableSetting)
+            {
+                existingControllerItem.EnableSetting = false;
+                existingControllerItem.EnableSetting = true;
+            }
+            return;
+        }
+
+        var controller = GetSelectedControllerDefinition(CurrentController);
+        if (controller?.Option is not { Count: > 0 } options) return;
+
+        var newItem = CreateScopeItem(new() { Name = expectedSyntheticName, Option = options }, MaaProcessor.Interface);
+        TaskItemViewModels.Insert(FindControllerOptionInsertIndex(), newItem);
+        if (hadEnabledSetting)
+            newItem.EnableSetting = true;
+    }
+
+    [ObservableProperty] private DragItemViewModel? _currentResourceOptionRow;
+
+    /// <summary>
+    /// 计算控制器选项项的插入位置（在资源选项项之后，普通任务之前）
+    /// </summary>
+    private int FindControllerOptionInsertIndex()
+    {
+        // 找到最后一个资源选项项（真正的资源选项项）
+        var resourceItem = TaskItemViewModels.LastOrDefault(IsRealResourceOptionItem);
+        return resourceItem != null ? TaskItemViewModels.IndexOf(resourceItem) + 1 : FindResourceOptionInsertIndex();
     }
 
     #endregion
@@ -1479,6 +3209,10 @@ public partial class TaskQueueViewModel : ViewModelBase
 
     private readonly System.Timers.Timer _liveViewTimer;
     private int _liveViewTickInProgress;
+    private int _isDisposed;
+    private const int LiveViewNoImageFailureThreshold = 5;
+    private int _liveViewNoImageFailureCount;
+    private bool _liveViewNoImageLogged;
 
     private void UpdateLiveViewTimerInterval()
     {
@@ -1488,6 +3222,18 @@ public partial class TaskQueueViewModel : ViewModelBase
 
     private void OnLiveViewTimerElapsed(object? sender, System.Timers.ElapsedEventArgs e)
     {
+        // Android renders the Shizuku virtual display through
+        // IMobileVirtualDisplayBackend.FrameReady.  Running the desktop live-view
+        // poller as well submits synchronous Screencap jobs to the same native
+        // controller while MaaFramework is executing actions.  Besides producing
+        // a false "screenshot timed out" message during connection, that can block
+        // both the action and UI paths on the controller's native lock.
+        if (OperatingSystem.IsAndroid())
+            return;
+
+        if (Volatile.Read(ref _isDisposed) != 0)
+            return;
+
         if (Interlocked.Exchange(ref _liveViewTickInProgress, 1) == 1)
         {
             return;
@@ -1495,9 +3241,6 @@ public partial class TaskQueueViewModel : ViewModelBase
 
         try
         {
-            if (!EnableLiveView)
-                return;
-
             if (Processor.IsClosed)
                 return;
 
@@ -1517,31 +3260,69 @@ public partial class TaskQueueViewModel : ViewModelBase
                 });
             }
             if (!IsLiveViewExpanded)
-                return;
-            if (IsConnected)
             {
-                var status = Processor.PostScreencap();
-                if (status != MaaJobStatus.Succeeded)
+                _liveViewNoImageFailureCount = 0;
+                _liveViewNoImageLogged = false;
+                return;
+            }
+            if (EnableLiveView && IsConnected)
+            {
+                // 流水线：非阻塞提交下一帧截图（若上一帧仍在执行则复用，避免任务堆积），
+                // 随后读取最近完成的一帧进行显示。相比原来的同步 Screencap().Wait()，
+                // 定时器不再被截图耗时阻塞，实际刷新率可真正由 LiveViewRefreshRate 决定。
+                // 返回值为上一帧的失败终态（Failed/Invalid）时走既有恢复逻辑（连续失败达阈值才重建/断开）。
+                var status = Processor.PostScreencapPipelined();
+                if (status is MaaJobStatus.Failed or MaaJobStatus.Invalid)
                 {
-                    if (Processor.HandleScreencapStatus(status))
+                    if (Processor.HandleScreencapStatus(status.Value))
                     {
-                        SetConnected(false);
-                        DispatcherHelper.PostOnMainThread(() =>
+                        if (Processor.IsMainControllerConnected())
                         {
-                            AddLogByKey(LangKeys.ScreencapTimeoutDisconnected, Brushes.OrangeRed, changeColor: false);
-                        });
+                            LoggerHelper.Warning("实时画面截图链路失效，但主控制器仍在线，准备重建截图任务执行器。");
+                            Processor.ResetLiveViewTasker();
+                        }
+                        else
+                        {
+                            SetConnected(false);
+                            DispatcherHelper.PostOnMainThread(() =>
+                            {
+                                AddLogByKey(LangKeys.ScreencapTimeoutDisconnected, Brushes.OrangeRed, changeColor: false);
+                            });
+                        }
+
+                        return;
                     }
                     return;
                 }
 
                 var buffer = Processor.GetLiveViewBuffer(false);
-                if (buffer == null) return;
-                
-                _ = UpdateLiveViewImageAsync(buffer);
+                if (buffer == null)
+                {
+                    if (!_liveViewNoImageLogged
+                        && ++_liveViewNoImageFailureCount >= LiveViewNoImageFailureThreshold)
+                    {
+                        _liveViewNoImageLogged = true;
+                        var screencapType = Processor.ScreenshotType();
+                        var controllerType = CurrentController;
+                        var reason = controllerType == MaaControllerTypes.Adb
+                            ? LangKeys.LiveViewNoImageReasonAdb.ToLocalization()
+                            : LangKeys.LiveViewNoImageReasonWindow.ToLocalization();
+                        LoggerHelper.Warning($"实时画面为空：截图方式={screencapType}，控制器={controllerType}，原因={reason}");
+                        AddLog($"warn: {LangKeys.LiveViewNoImageWarning.ToLocalizationFormatted(false, screencapType, reason)}", (IBrush?)null);
+                    }
+                }
+                else
+                {
+                    _liveViewNoImageFailureCount = 0;
+                    _liveViewNoImageLogged = false;
+                    _ = UpdateLiveViewImageAsync(buffer);
+                }
             }
             else
             {
-                ClearLiveViewImage();
+                _liveViewNoImageFailureCount = 0;
+                _liveViewNoImageLogged = false;
+                _ = UpdateLiveViewImageAsync(null);
             }
         }
         catch
@@ -1568,16 +3349,6 @@ public partial class TaskQueueViewModel : ViewModelBase
     {
         OnPropertyChanged(nameof(IsLiveViewVisible));
         Processor.InstanceConfiguration.SetValue(ConfigurationKeys.EnableLiveView, value);
-        if (value)
-        {
-            UpdateLiveViewTimerInterval();
-            _liveViewTimer.Start();
-        }
-        else
-        {
-            _liveViewTimer.Stop();
-            ClearLiveViewImage();
-        }
     }
 
     partial void OnLiveViewRefreshRateChanged(double value)
@@ -1617,10 +3388,8 @@ public partial class TaskQueueViewModel : ViewModelBase
     private int _liveViewImageCount;
     private int _liveViewImageNewestCount;
 
-    private static int _liveViewSemaphoreCurrentCount = 2;
     private const int LiveViewSemaphoreMaxCount = 5;
-    private static int _liveViewSemaphoreFailCount = 0;
-    private static readonly SemaphoreSlim _liveViewSemaphore = new(_liveViewSemaphoreCurrentCount, LiveViewSemaphoreMaxCount);
+    private static readonly SemaphoreSlim _liveViewSemaphore = new(2, LiveViewSemaphoreMaxCount);
 
     private readonly WriteableBitmap?[] _liveViewImageCache = new WriteableBitmap?[LiveViewSemaphoreMaxCount];
 
@@ -1632,6 +3401,9 @@ public partial class TaskQueueViewModel : ViewModelBase
     partial void OnIsConnectedChanged(bool value)
     {
         OnPropertyChanged(nameof(IsLiveViewVisible));
+        _liveViewNoImageFailureCount = 0;
+        _liveViewNoImageLogged = false;
+        LoggerHelper.Info(value ? "连接状态变更：已连接。" : "连接状态变更：未连接。");
     }
 
     partial void OnLiveViewImageChanged(Bitmap? value)
@@ -1643,6 +3415,20 @@ public partial class TaskQueueViewModel : ViewModelBase
     private void ToggleLiveViewExpanded()
     {
         IsLiveViewExpanded = !IsLiveViewExpanded;
+    }
+
+    public void PauseLiveView()
+    {
+        _liveViewTimer.Stop();
+    }
+
+    public void ResumeLiveView()
+    {
+        if (Processor.IsClosed || OperatingSystem.IsAndroid())
+            return;
+
+        UpdateLiveViewTimerInterval();
+        _liveViewTimer.Start();
     }
 
     /// <summary>
@@ -1660,21 +3446,6 @@ public partial class TaskQueueViewModel : ViewModelBase
     {
         if (!await _liveViewSemaphore.WaitAsync(0))
         {
-            if (++_liveViewSemaphoreFailCount < 3)
-            {
-                buffer?.Dispose();
-                return;
-            }
-
-            _liveViewSemaphoreFailCount = 0;
-
-            if (_liveViewSemaphoreCurrentCount < LiveViewSemaphoreMaxCount)
-            {
-                _liveViewSemaphoreCurrentCount++;
-                _liveViewSemaphore.Release();
-                LoggerHelper.Info($"LiveView Semaphore Full, increase semaphore count to {_liveViewSemaphoreCurrentCount}");
-            }
-
             buffer?.Dispose();
             return;
         }
@@ -1686,7 +3457,13 @@ public partial class TaskQueueViewModel : ViewModelBase
 
             if (buffer == null)
             {
-                ClearLiveViewImage();
+                await Dispatcher.UIThread.InvokeAsync(() =>
+                {
+                    LiveViewImage = null;
+                    DisposeLiveViewBitmaps();
+                    _liveViewImageNewestCount = 0;
+                    _liveViewImageCount = 0;
+                });
                 return;
             }
 
@@ -1714,6 +3491,9 @@ public partial class TaskQueueViewModel : ViewModelBase
             // 使用 Invoke 而不是 InvokeAsync，确保同步执行完成后再释放 buffer
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
+                if (Volatile.Read(ref _isDisposed) != 0)
+                    return;
+
                 try
                 {
                     // 再次验证指针有效性（防止在等待期间失效）
@@ -1725,12 +3505,11 @@ public partial class TaskQueueViewModel : ViewModelBase
                 }
                 catch (Exception ex)
                 {
-                    LoggerHelper.Warning($"LiveView WriteBgrToBitmap failed: {ex.Message}");
+            LoggerHelper.Warning($"实时画面写入位图失败：{ex.Message}");
                 }
             });
 
             Interlocked.Exchange(ref _liveViewImageNewestCount, count);
-            _liveViewSemaphoreFailCount = 0;
 
             var now = DateTime.UtcNow;
             Interlocked.Increment(ref _liveViewFrameCount);
@@ -1747,7 +3526,7 @@ public partial class TaskQueueViewModel : ViewModelBase
         }
         catch (Exception ex)
         {
-            LoggerHelper.Warning($"LiveView update failed: {ex.Message}");
+            LoggerHelper.Warning($"实时画面更新失败：{ex.Message}");
         }
         finally
         {
@@ -1847,7 +3626,7 @@ public partial class TaskQueueViewModel : ViewModelBase
     }
 
     #endregion
-    
+
     #region 配置切换
 
     /// <summary>
@@ -1856,366 +3635,67 @@ public partial class TaskQueueViewModel : ViewModelBase
     public IAvaloniaReadOnlyList<MFAConfiguration> ConfigurationList => ConfigurationManager.Configs;
 
     public event Action<DragItemViewModel, bool>? SetOptionRequested;
-    public event Action? LayoutReloadRequested;
 
     public void RequestSetOption(DragItemViewModel item, bool value)
     {
         SetOptionRequested?.Invoke(item, value);
     }
 
-    private void ClearLiveViewImage()
+    private void DisposeLiveViewBitmaps()
     {
-        DispatcherHelper.PostOnMainThread(() =>
+        var activeBitmap = _liveViewWriteableBitmap;
+        _liveViewWriteableBitmap = null;
+
+        foreach (var bitmap in _liveViewImageCache)
         {
-            LiveViewImage = null;
-            _liveViewWriteableBitmap?.Dispose();
-            _liveViewWriteableBitmap = null;
-            Array.Fill(_liveViewImageCache, null);
-            _liveViewImageNewestCount = 0;
-            _liveViewImageCount = 0;
-        });
+            if (bitmap != null && !ReferenceEquals(bitmap, activeBitmap))
+                bitmap.Dispose();
+        }
+
+        Array.Fill(_liveViewImageCache, null);
+        activeBitmap?.Dispose();
     }
 
-    [ObservableProperty] private string? _currentConfiguration;
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _isDisposed, 1) != 0)
+            return;
+
+        _liveViewTimer.Stop();
+        _liveViewTimer.Elapsed -= OnLiveViewTimerElapsed;
+        _liveViewTimer.Dispose();
+
+        _taskRunElapsedTimer.Stop();
+        _taskRunElapsedTimer.Tick -= OnTaskRunElapsedTimerTick;
+
+        LanguageHelper.LanguageChanged -= OnLanguageChanged;
+        _appliedPresets?.ForEach(p => p.UnsubscribeLanguage());
+        _appliedPresets = null;
+
+        _refreshCancellationTokenSource?.Cancel();
+        _refreshCancellationTokenSource?.Dispose();
+        _refreshCancellationTokenSource = null;
+
+        LiveViewImage = null;
+        DisposeLiveViewBitmaps();
+        LiveViewRefreshRateChanged = null;
+        SetOptionRequested = null;
+
+        GC.SuppressFinalize(this);
+    }
+
+    [ObservableProperty] private string? _currentConfiguration = ConfigurationManager.GetCurrentConfiguration();
 
     partial void OnCurrentConfigurationChanged(string? value)
     {
         if (!string.IsNullOrWhiteSpace(value)
-            && !value.Equals(ConfigurationManager.GetConfigNameForInstance(Processor.InstanceId), StringComparison.OrdinalIgnoreCase))
+            && !value.Equals(ConfigurationManager.GetCurrentConfiguration(), StringComparison.OrdinalIgnoreCase))
         {
-            ConfigurationManager.SwitchConfigurationForInstance(Processor.InstanceId, value);
+            LoggerHelper.UserAction("切换配置", $"from={ConfigurationManager.GetCurrentConfiguration()} -> to={value}",
+                operation: "SwitchConfiguration", instanceId: Processor.InstanceId, instanceName: InstanceName);
+            ConfigurationManager.SwitchConfiguration(value);
         }
 
-    }
-
-    public void RequestLayoutReload()
-    {
-        LayoutReloadRequested?.Invoke();
-    }
-
-    public void ReloadForConfigSwitch()
-    {
-        try
-        {
-            _isSyncing = true;
-            CurrentConfiguration = ConfigurationManager.GetConfigNameForInstance(Processor.InstanceId);
-            TaskItemViewModels.Clear();
-            CurrentController = Processor.InstanceConfiguration.GetValue(
-                ConfigurationKeys.CurrentController,
-                MaaControllerTypes.Adb,
-                MaaControllerTypes.None,
-                new UniversalEnumConverter<MaaControllerTypes>());
-            EnableLiveView = Processor.InstanceConfiguration.GetValue(ConfigurationKeys.EnableLiveView, true);
-            LiveViewRefreshRate = Processor.InstanceConfiguration.GetValue(ConfigurationKeys.LiveViewRefreshRate, 30.0);
-        }
-        finally
-        {
-            _isSyncing = false;
-        }
-
-        Processor.InitializeData();
-        InitializeControllerOptions();
-        var targetResource = Processor.InstanceConfiguration.GetValue(ConfigurationKeys.Resource, string.Empty);
-        UpdateResourcesForController(targetResource);
-        TryReadAdbDeviceFromConfig();
-
-        var selected = TaskItemViewModels.FirstOrDefault(i => i.IsResourceOptionItem)
-            ?? TaskItemViewModels.FirstOrDefault(i => i.InterfaceItem?.Advanced is { Count: > 0 }
-                || i.InterfaceItem?.Option is { Count: > 0 }
-                || !string.IsNullOrWhiteSpace(i.InterfaceItem?.Description)
-                || i.InterfaceItem?.Document != null
-                || i.InterfaceItem?.Repeatable == true);
-        if (selected != null)
-        {
-            selected.EnableSetting = true;
-        }
-
-        Processor.SetTasker();
-
-        var activeTaskVm = Instances.InstanceTabBarViewModel.ActiveTab?.TaskQueueViewModel;
-        if (ReferenceEquals(activeTaskVm, this))
-        {
-            RequestLayoutReload();
-        }
-    }
-    #endregion
-
-    #region 实例复用
-
-    [RelayCommand]
-    private Task DuplicateInstanceAsync()
-    {
-        try
-        {
-            var sourceId = Processor.InstanceId;
-            var sourceConfig = ConfigurationManager.GetConfigNameForInstance(sourceId);
-            var data = ConfigurationManager.GetInstanceData(sourceId);
-            var sourceTasks = TaskItemViewModels
-                .Where(m => !m.IsResourceOptionItem)
-                .Select(m => m.InterfaceItem)
-                .Where(m => m != null)
-                .Select(m => m!.Clone())
-                .ToList();
-
-            if (sourceTasks.Count == 0)
-            {
-                var savedTasks = Processor.InstanceConfiguration.GetValue(
-                    ConfigurationKeys.TaskItems,
-                    new List<MaaInterface.MaaInterfaceTask>());
-                if (savedTasks.Count > 0)
-                {
-                    sourceTasks = savedTasks.Select(t => t.Clone()).ToList();
-                }
-            }
-
-            var newProcessor = MaaProcessorManager.Instance.CreateInstance(false);
-            var newId = newProcessor.InstanceId;
-
-            ConfigurationManager.SetConfigNameForInstance(newId, sourceConfig, persist: true);
-            ConfigurationManager.ApplyInstanceData(newId, data, clearExisting: true);
-            if (sourceTasks.Count > 0)
-            {
-                newProcessor.InstanceConfiguration.SetValue(ConfigurationKeys.TaskItems, sourceTasks);
-            }
-
-            newProcessor.ViewModel?.ReloadForConfigSwitch();
-            newProcessor.ViewModel?.TimerModel.ReloadFromConfig();
-
-            DispatcherHelper.PostOnMainThread(() =>
-            {
-                if (Instances.IsResolved<InstanceTabBarViewModel>())
-                {
-                    Instances.InstanceTabBarViewModel.ReloadTabs();
-                    var tab = Instances.InstanceTabBarViewModel.Tabs
-                        .FirstOrDefault(t => t.InstanceId.Equals(newId, StringComparison.OrdinalIgnoreCase));
-                    if (tab != null)
-                    {
-                        Instances.InstanceTabBarViewModel.ActiveTab = tab;
-                    }
-                }
-            });
-
-            ToastHelper.Success(LangKeys.InstanceProfileCopied.ToLocalization());
-        }
-        catch (Exception ex)
-        {
-            LoggerHelper.Error(ex);
-            ToastHelper.Error(LangKeys.InitInstanceFailed.ToLocalization());
-        }
-
-        return Task.CompletedTask;
-    }
-
-    [RelayCommand]
-    private async Task ExportInstanceProfileAsync()
-    {
-        try
-        {
-            var storageProvider = Instances.StorageProvider;
-            if (storageProvider == null)
-            {
-                ToastHelper.Error(LangKeys.ExportInstanceProfile.ToLocalization());
-                return;
-            }
-
-            var instanceName = MaaProcessorManager.Instance.GetInstanceName(Processor.InstanceId);
-            var safeName = SanitizeFileName(string.IsNullOrWhiteSpace(instanceName) ? Processor.InstanceId : instanceName);
-            var suggestedName = $"{safeName}.mfa-instance.json";
-
-            var saveFile = await storageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
-            {
-                Title = LangKeys.ExportInstanceProfile.ToLocalization(),
-                SuggestedFileName = suggestedName,
-                FileTypeChoices = new[]
-                {
-                    new FilePickerFileType("MFA Instance") { Patterns = new[] { "*.mfa-instance.json", "*.json" } },
-                    new FilePickerFileType("JSON") { Patterns = new[] { "*.json" } }
-                }
-            });
-
-            if (saveFile?.TryGetLocalPath() is not { } path)
-            {
-                return;
-            }
-
-            var profile = BuildInstanceProfile(Processor.InstanceId);
-            await File.WriteAllTextAsync(path, profile.ToString(Newtonsoft.Json.Formatting.Indented), Encoding.UTF8);
-            ToastHelper.Success(LangKeys.InstanceProfileExported.ToLocalization());
-        }
-        catch (Exception ex)
-        {
-            LoggerHelper.Error(ex);
-            ToastHelper.Error(LangKeys.ExportInstanceProfile.ToLocalization());
-        }
-    }
-
-    [RelayCommand]
-    private async Task ImportInstanceProfileAsync()
-    {
-        try
-        {
-            var storageProvider = Instances.StorageProvider;
-            if (storageProvider == null)
-            {
-                ToastHelper.Error(LangKeys.ImportInstanceProfile.ToLocalization());
-                return;
-            }
-
-            var files = await storageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
-            {
-                Title = LangKeys.ImportInstanceProfile.ToLocalization(),
-                AllowMultiple = false,
-                FileTypeFilter = new[]
-                {
-                    new FilePickerFileType("MFA Instance") { Patterns = new[] { "*.mfa-instance.json", "*.json" } },
-                    new FilePickerFileType("JSON") { Patterns = new[] { "*.json" } }
-                }
-            });
-
-            if (files.Count == 0 || files[0].TryGetLocalPath() is not { } path)
-            {
-                return;
-            }
-
-            var json = await File.ReadAllTextAsync(path, Encoding.UTF8);
-            if (!TryParseInstanceProfile(json, out var sourceConfig, out var data))
-            {
-                ToastHelper.Error(LangKeys.ImportInstanceProfile.ToLocalization());
-                return;
-            }
-
-            async Task ApplyImportAsync()
-            {
-                DispatcherHelper.PostOnMainThread(() =>
-                {
-                    var activeTab = Instances.InstanceTabBarViewModel.ActiveTab;
-                    var isActiveInstance = activeTab != null
-                                           && activeTab.InstanceId.Equals(Processor.InstanceId, StringComparison.OrdinalIgnoreCase);
-
-                    if (!string.IsNullOrWhiteSpace(sourceConfig)
-                        && ConfigurationManager.Configs.Any(c => c.Name.Equals(sourceConfig, StringComparison.OrdinalIgnoreCase)))
-                    {
-                        ConfigurationManager.SetConfigNameForInstance(Processor.InstanceId, sourceConfig, persist: true);
-                        if (isActiveInstance)
-                        {
-                            ConfigurationManager.SetCurrentForInstance(Processor.InstanceId);
-                        }
-                    }
-
-                    ConfigurationManager.ApplyInstanceData(Processor.InstanceId, data, clearExisting: true);
-
-                    ReloadForConfigSwitch();
-                    TimerModel.ReloadFromConfig();
-
-                    if (isActiveInstance && Instances.IsResolved<TimerSettingsUserControlModel>())
-                    {
-                        Instances.TimerSettingsUserControlModel.UpdateCurrentInstance(TimerModel);
-                    }
-
-                    ToastHelper.Success(LangKeys.InstanceProfileImported.ToLocalization());
-                });
-
-                await Task.CompletedTask;
-            }
-
-            if (IsRunning)
-            {
-                var result = await SukiMessageBox.ShowDialog(new SukiMessageBoxHost
-                {
-                    Content = LangKeys.ImportInstanceProfileConfirm.ToLocalization(),
-                    ActionButtonsPreset = SukiMessageBoxButtons.YesNo,
-                    IconPreset = SukiMessageBoxIcons.Warning
-                }, new SukiMessageBoxOptions
-                {
-                    Title = LangKeys.ImportInstanceProfile.ToLocalization()
-                });
-
-                if (result is not SukiMessageBoxResult.Yes)
-                {
-                    return;
-                }
-
-                StopTask(() => _ = ApplyImportAsync());
-                return;
-            }
-
-            await ApplyImportAsync();
-        }
-        catch (Exception ex)
-        {
-            LoggerHelper.Error(ex);
-            ToastHelper.Error(LangKeys.ImportInstanceProfile.ToLocalization());
-        }
-    }
-
-    private static JObject BuildInstanceProfile(string instanceId)
-    {
-        var data = ConfigurationManager.GetInstanceData(instanceId);
-        return new JObject
-        {
-            ["version"] = 1,
-            ["sourceInstanceId"] = instanceId,
-            ["sourceConfig"] = ConfigurationManager.GetConfigNameForInstance(instanceId),
-            ["data"] = JObject.FromObject(data)
-        };
-    }
-
-    private static bool TryParseInstanceProfile(string json, out string? sourceConfig, out Dictionary<string, object?> data)
-    {
-        sourceConfig = null;
-        data = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
-
-        if (string.IsNullOrWhiteSpace(json))
-        {
-            return false;
-        }
-
-        JObject root;
-        try
-        {
-            root = JObject.Parse(json);
-        }
-        catch
-        {
-            return false;
-        }
-
-        sourceConfig = root["sourceConfig"]?.ToString();
-
-        if (root["data"] is JObject dataObject)
-        {
-            data = dataObject.ToObject<Dictionary<string, object?>>() ?? new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
-            return data.Count > 0;
-        }
-
-        var fallback = root.ToObject<Dictionary<string, object?>>();
-        if (fallback == null)
-        {
-            return false;
-        }
-
-        fallback.Remove("version");
-        fallback.Remove("sourceConfig");
-        fallback.Remove("sourceInstanceId");
-        data = fallback;
-        return data.Count > 0;
-    }
-
-    private static string SanitizeFileName(string name)
-    {
-        if (string.IsNullOrWhiteSpace(name))
-        {
-            return "instance";
-        }
-
-        var invalid = Path.GetInvalidFileNameChars();
-        var builder = new StringBuilder(name.Length);
-        foreach (var c in name)
-        {
-            builder.Append(invalid.Contains(c) ? '_' : c);
-        }
-
-        return builder.ToString();
     }
 
     #endregion

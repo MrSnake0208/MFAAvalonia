@@ -73,10 +73,10 @@
         <value>Attempt to restart ADB Server after connection failure</value>
     </data>
     <data name="AnimatedBackgroundDescription" xml:space="preserve">
-        <value>Enable/disable background animations, which are driven by the currently active effect.</value>
+        <value>Animate supported built-in patterns over time; this does not play the selected image.</value>
     </data>
     <data name="AnimatedBackgroundTitle" xml:space="preserve">
-        <value>Animated Background</value>
+        <value>Built-in background animation</value>
     </data>
     <data name="Announcement" xml:space="preserve">
         <value>Announcement</value>
@@ -111,20 +111,20 @@
     <data name="AutoStartOption" xml:space="preserve">
         <value>Post-start operation</value>
     </data>
-    <data name="AutoStartUnavailableInMultiInstance" xml:space="preserve">
-        <value>Auto-start tasks are unavailable in multi-instance mode</value>
-    </data>
     <data name="BackgroundStyleDescription" xml:space="preserve">
-        <value>Select from the built-in background styles.</value>
+        <value>Choose a generated gradient or bubble pattern; this does not change the image layout.</value>
     </data>
     <data name="BackgroundStyleTitle" xml:space="preserve">
-        <value>Background Style</value>
+        <value>Built-in background style</value>
     </data>
     <data name="BackgroundTransitionsDescription" xml:space="preserve">
         <value>Enable/disable background transitions with smooth fading effects when changing styles.</value>
     </data>
     <data name="BackgroundTransitionsTitle" xml:space="preserve">
         <value>Background Transitions</value>
+    </data>
+    <data name="Back" xml:space="preserve">
+        <value>Back</value>
     </data>
     <data name="BaseTheme" xml:space="preserve">
         <value>Basic Theme</value>
@@ -150,11 +150,17 @@
     <data name="CannotStart" xml:space="preserve">
         <value>Unable to start task</value>
     </data>
+    <data name="TaskStartValidationFailure" xml:space="preserve">
+        <value>Unable to start task "{0}": please check the task configuration: {1}</value>
+    </data>
     <data name="CaptureModeOption" xml:space="preserve">
         <value>Capture Mode</value>
     </data>
     <data name="CheckMFA" xml:space="preserve">
         <value>Check Software</value>
+    </data>
+    <data name="CheckUpdate" xml:space="preserve">
+        <value>Check updates</value>
     </data>
     <data name="CheckResource" xml:space="preserve">
         <value>Check resources</value>
@@ -173,6 +179,15 @@
     </data>
     <data name="CloseMFA" xml:space="preserve">
         <value>Terminate MaaYuan (waits for all instances in multi-instance mode)</value>
+    </data>
+    <data name="CloseTargetProgram" xml:space="preserve">
+        <value>Close Target Program</value>
+    </data>
+    <data name="CloseTargetProgramAndMFA" xml:space="preserve">
+        <value>Close Target Program and This App</value>
+    </data>
+    <data name="CloseTargetProgramAndRestartMFA" xml:space="preserve">
+        <value>Restart This App and Close Target Program</value>
     </data>
     <data name="ColorPickerTitle" xml:space="preserve">
         <value>Color Picker</value>
@@ -216,8 +231,11 @@
     <data name="ConnectingEmulatorOrWindow" xml:space="preserve">
         <value>Error connecting to {0}!</value>
     </data>
-    <data name="ConnectingTo" xml:space="preserve">
+  <data name="ConnectingTo" xml:space="preserve">
         <value>Connecting to {0}......</value>
+    </data>
+    <data name="ConnectingInProgress" xml:space="preserve">
+        <value>Connecting, please wait...</value>
     </data>
     <data name="Connection" xml:space="preserve">
         <value>Connection</value>
@@ -230,6 +248,9 @@
     </data>
     <data name="CopiedToClipboard" xml:space="preserve">
         <value>Copied to Clipboard</value>
+    </data>
+    <data name="CopySuccess" xml:space="preserve">
+        <value>Copied successfully</value>
     </data>
     <data name="Copy" xml:space="preserve">
         <value>Copy</value>
@@ -421,10 +442,10 @@
         <value>Webhook Name</value>
     </data>
     <data name="ExternalNotificationEmailAccount" xml:space="preserve">
-        <value>Email Account</value>
+        <value>Email Address</value>
     </data>
     <data name="ExternalNotificationEmailSecret" xml:space="preserve">
-        <value>Email Secret</value>
+        <value>SMTP App Password / Authorization Code</value>
     </data>
     <data name="ExternalNotificationEnabled" xml:space="preserve">
         <value>Enabled configuration</value>
@@ -514,10 +535,10 @@
         <value>Force scheduled start</value>
     </data>
     <data name="ForceScheduledStartTip" xml:space="preserve">
-        <value>Stop current task, restart emulator and start new tasks</value>
+        <value>Stop current task, then start new tasks after stopping completes</value>
     </data>
     <data name="GameResourceUpdated" xml:space="preserve">
-        <value>Resources updated, please restart MaaYuan.</value>
+        <value>Game resources updated, please restart software.</value>
     </data>
     <data name="General" xml:space="preserve">
         <value>General Mode</value>
@@ -536,6 +557,9 @@
     </data>
     <data name="GlobalConfigTip" xml:space="preserve">
         <value>This option page is for global config</value>
+    </data>
+    <data name="InstanceConfigTip" xml:space="preserve">
+        <value>This option page is instance-scoped. Current instance: </value>
     </data>
     <data name="GpuOptionAuto" xml:space="preserve">
         <value>Auto</value>
@@ -564,8 +588,20 @@
     <data name="HotKeyOccupiedWarning" xml:space="preserve">
         <value>⚠️ This hotkey is in use</value>
     </data>
+    <data name="HotKeyOccupiedBy" xml:space="preserve">
+        <value>⚠️ This hotkey is already used by {0}</value>
+    </data>
     <data name="HotKeyPressing" xml:space="preserve">
-        <value>Press any combination...</value>
+        <value>Press any key...</value>
+    </data>
+    <data name="UnknownItem" xml:space="preserve">
+        <value>Unknown item</value>
+    </data>
+    <data name="GlobalConfigFileAccessError" xml:space="preserve">
+        <value>Global config file is unavailable: {0}\nOccupied/Error detail: {1}</value>
+    </data>
+    <data name="GlobalConfigFileReasonUnknown" xml:space="preserve">
+        <value>Unknown reason</value>
     </data>
     <data name="HotKeySettings" xml:space="preserve">
         <value>HotKeys</value>
@@ -699,6 +735,9 @@
     <data name="NoEmulatorFound" xml:space="preserve">
         <value>No emulator found! </value>
     </data>
+    <data name="NoEmulatorFoundPlaceholder" xml:space="preserve">
+        <value>No emulator found</value>
+    </data>
     <data name="None" xml:space="preserve">
         <value>None</value>
     </data>
@@ -707,6 +746,9 @@
     </data>
     <data name="NoWindowFound" xml:space="preserve">
         <value>No window found!</value>
+    </data>
+    <data name="NoWindowFoundPlaceholder" xml:space="preserve">
+        <value>No window found</value>
     </data>
     <data name="Nox" xml:space="preserve">
         <value>Nox</value>
@@ -720,6 +762,12 @@
     <data name="OperateController" xml:space="preserve">
         <value>Select the Controller to Operate</value>
     </data>
+    <data name="PleaseSelectEmulator" xml:space="preserve">
+        <value>Please select an emulator</value>
+    </data>
+    <data name="PleaseSelectWindow" xml:space="preserve">
+        <value>Please select a window</value>
+    </data>
     <data name="Paste" xml:space="preserve">
         <value>Paste</value>
     </data>
@@ -731,6 +779,9 @@
     </data>
     <data name="PerformanceSettings" xml:space="preserve">
         <value>Performance</value>
+    </data>
+    <data name="PerformanceBenchmark" xml:space="preserve">
+        <value>Performance benchmark</value>
     </data>
     <data name="PipelineLoadError" xml:space="preserve">
         <value>Error occurred while loading Pipeline file: {0}</value>
@@ -786,6 +837,12 @@
     <data name="ResourceName" xml:space="preserve">
         <value>Resource Name</value>
     </data>
+    <data name="GlobalOption" xml:space="preserve">
+        <value>Global Task Config</value>
+    </data>
+    <data name="ControllerPresetConfig" xml:space="preserve">
+        <value>Controller Preset Config</value>
+    </data>
     <data name="ResourceOption" xml:space="preserve">
         <value>Resources Type</value>
     </data>
@@ -815,6 +872,9 @@
     </data>
     <data name="AutoDetectOnConnectionFailed" xml:space="preserve">
         <value>Auto detect available devices on connection failed</value>
+    </data>
+    <data name="AutoConnectAfterRefresh" xml:space="preserve">
+        <value>Auto connect after refreshing device list</value>
     </data>
     <data name="RunningSettings" xml:space="preserve">
         <value>Running</value>
@@ -876,6 +936,9 @@
     <data name="ShutDown" xml:space="preserve">
         <value>Shut Down</value>
     </data>
+    <data name="ShutDownOnce" xml:space="preserve">
+        <value>Shut Down (Once)</value>
+    </data>
     <data name="SliderControlTitle" xml:space="preserve">
         <value>Slider Control</value>
     </data>
@@ -929,6 +992,9 @@
     </data>
     <data name="TabWin32" xml:space="preserve">
         <value>Win32</value>
+    </data>
+    <data name="TabMacOS" xml:space="preserve">
+        <value>macOS</value>
     </data>
     <data name="TabPlayCover" xml:space="preserve">
         <value>PlayCover</value>
@@ -987,11 +1053,14 @@
     <data name="Timer" xml:space="preserve">
         <value>Timer</value>
     </data>
+    <data name="TimerAction" xml:space="preserve">
+        <value>Action Type</value>
+    </data>
     <data name="TimerCustomConfig" xml:space="preserve">
         <value>Custom config</value>
     </data>
     <data name="TimerCustomConfigTip" xml:space="preserve">
-        <value>Stops the current instance two minutes early to switch configuration</value>
+        <value>When enabled, each scheduled task runs with its selected config instead of the currently active one</value>
     </data>
     <data name="Tip" xml:space="preserve">
         <value>Tip</value>
@@ -1036,10 +1105,19 @@
         <value>Use GPU for inference acceleration</value>
     </data>
     <data name="WaitSoftware" xml:space="preserve">
-        <value>Wait time for game to start (seconds)</value>
+        <value>Connection retry window after launch (seconds)</value>
+    </data>
+    <data name="WaitSoftwareDescription" xml:space="preserve">
+        <value>After launching the software, MFA will keep trying to connect within this time. Once connected, it waits 5 more seconds and starts the task automatically.</value>
     </data>
     <data name="WaitSoftwareTime" xml:space="preserve">
         <value>Wait time for {0} to start (seconds): {1}(s)</value>
+    </data>
+    <data name="StartupConnectRetrying" xml:space="preserve">
+        <value>Trying to connect to {0}, {1} seconds remaining</value>
+    </data>
+    <data name="StartupConnectSucceededDelay" xml:space="preserve">
+        <value>Connected to {0}, starting tasks in 5 seconds</value>
     </data>
     <data name="Warning_CannotConnect" xml:space="preserve">
         <value>Unable to connect to {0}</value>
@@ -1101,6 +1179,15 @@
     <data name="ConfigurePrimaryAccent" xml:space="preserve">
         <value>Configure Primary and Accent Colors and Apply to Application</value>
     </data>
+    <data name="CustomThemeName" xml:space="preserve">
+        <value>Theme Name</value>
+    </data>
+    <data name="CustomThemePrimaryColor" xml:space="preserve">
+        <value>Primary Color</value>
+    </data>
+    <data name="CustomThemeAccentColor" xml:space="preserve">
+        <value>Accent Color</value>
+    </data>
     <data name="ColorThemeAlreadyExists" xml:space="preserve">
         <value>The color theme already exists</value>
     </data>
@@ -1128,6 +1215,12 @@
     <data name="AgentStartFailed" xml:space="preserve">
         <value>Agent startup failure</value>
     </data>
+    <data name="AgentTcpMode" xml:space="preserve">
+        <value>Communication Compatibility Mode</value>
+    </data>
+    <data name="AgentTcpModeDescription" xml:space="preserve">
+        <value>If the app crashes immediately after starting a task, try enabling this. Only use in this case, otherwise it may affect performance.</value>
+    </data>
     <data name="AgentExecutableNotFound" xml:space="preserve">
         <value>Agent executable file not found: {0}</value>
     </data>
@@ -1154,6 +1247,9 @@
     </data>
     <data name="TaskFailed" xml:space="preserve">
         <value>Task execution failed!</value>
+    </data>
+    <data name="TaskFailedWithName" xml:space="preserve">
+        <value>Task failed: {0}</value>
     </data>
     <data name="ExternalNotificationCustomNotificationContentSuccess" xml:space="preserve">
         <value>Customize success notification content</value>
@@ -1194,29 +1290,47 @@
     <data name="ExportLog" xml:space="preserve">
         <value>Export Log</value>
     </data>
-    <data name="ExportInstanceProfile" xml:space="preserve">
-        <value>Export Instance Profile</value>
+    <data name="ExportLogDialogTitle" xml:space="preserve">
+        <value>Package Logs</value>
     </data>
-    <data name="DuplicateInstance" xml:space="preserve">
-        <value>Duplicate Instance</value>
+    <data name="ExportLogDialogDescription" xml:space="preserve">
+        <value>Choose the log files and image folders to include. Image items can be filtered by time range.</value>
     </data>
-    <data name="ImportInstanceProfile" xml:space="preserve">
-        <value>Import Instance Profile</value>
+    <data name="ExportLogDialogLogsSection" xml:space="preserve">
+        <value>Logs</value>
     </data>
-    <data name="ImportInstanceProfileConfirm" xml:space="preserve">
-        <value>Instance is running. Stop it before import?</value>
+    <data name="ExportLogDialogImagesSection" xml:space="preserve">
+        <value>Images</value>
     </data>
-    <data name="InstanceActions" xml:space="preserve">
-        <value>Instance Actions</value>
+    <data name="ExportLogDialogImagesDescription" xml:space="preserve">
+        <value>The default image time range is all, and each image category can be adjusted separately.</value>
     </data>
-    <data name="InstanceProfileCopied" xml:space="preserve">
-        <value>Instance duplicated</value>
+    <data name="ExportLogDialogOtherImages" xml:space="preserve">
+        <value>Other images</value>
     </data>
-    <data name="InstanceProfileExported" xml:space="preserve">
-        <value>Instance profile exported</value>
+    <data name="ExportLogDialogStart" xml:space="preserve">
+        <value>Start Export</value>
     </data>
-    <data name="InstanceProfileImported" xml:space="preserve">
-        <value>Instance profile imported</value>
+    <data name="ExportLogTimeRangeLast24Hours" xml:space="preserve">
+        <value>Last 24 hours</value>
+    </data>
+    <data name="ExportLogTimeRangeLast3Days" xml:space="preserve">
+        <value>Last 3 days</value>
+    </data>
+    <data name="ExportLogTimeRangeLast7Days" xml:space="preserve">
+        <value>Last 7 days</value>
+    </data>
+    <data name="ExportLogInProgress" xml:space="preserve">
+        <value>Exporting logs, please wait...</value>
+    </data>
+    <data name="ExportLogNoEligibleFiles" xml:space="preserve">
+        <value>No eligible log files or images were found.</value>
+    </data>
+    <data name="ExportLogSuccess" xml:space="preserve">
+        <value>Log export completed successfully</value>
+    </data>
+    <data name="ExportLogFailed" xml:space="preserve">
+        <value>Failed to export logs</value>
     </data>
     <data name="ClearCache" xml:space="preserve">
         <value>Clear Cache</value>
@@ -1226,6 +1340,12 @@
     </data>
     <data name="ClearCacheFailed" xml:space="preserve">
         <value>Failed to clear cache</value>
+    </data>
+    <data name="ClearCacheStopInstanceFailed" xml:space="preserve">
+        <value>Failed to stop instance {0}</value>
+    </data>
+    <data name="ClearCacheInstanceStillUsingResource" xml:space="preserve">
+        <value>Instance {0} is still using resources</value>
     </data>
     <data name="Warning" xml:space="preserve">
         <value>Warning</value>
@@ -1268,6 +1388,9 @@
     </data>
     <data name="ScreenshotEmpty" xml:space="preserve">
         <value>The current screenshot is empty! Please click [Screenshot Test] to get a screenshot</value>
+    </data>
+    <data name="ScreenshotPlaceholder" xml:space="preserve">
+        <value>No screenshot</value>
     </data>
     <data name="SaveScreenshot" xml:space="preserve">
         <value>Save Screenshot</value>
@@ -1389,20 +1512,77 @@
     <data name="Reset" xml:space="preserve">
         <value>Reset</value>
     </data>
+    <data name="RestoreDefaultBackground" xml:space="preserve">
+        <value>Restore default background</value>
+    </data>
     <data name="BackgroundImageTitle" xml:space="preserve">
         <value>Background Image</value>
     </data>
     <data name="BackgroundImageDescription" xml:space="preserve">
-        <value>Select an image as the window background, which will be overlaid on top of the default background effect.</value>
+        <value>Choose a background image. By default, it appears only in the content area.</value>
+    </data>
+    <data name="BackgroundImageExtendToTitleBarTitle" xml:space="preserve">
+        <value>Extend background into title bar</value>
+    </data>
+    <data name="BackgroundImageExtendToTitleBarDescription" xml:space="preserve">
+        <value>Show the image behind the title bar as well as the content. Off by default; changes are saved.</value>
     </data>
     <data name="SelectBackgroundImage" xml:space="preserve">
         <value>Select Background Image</value>
     </data>
     <data name="BackgroundImageOpacityTitle" xml:space="preserve">
-        <value>Background Image Opacity</value>
+        <value>Background image brightness</value>
     </data>
     <data name="BackgroundImageOpacityDescription" xml:space="preserve">
-        <value>Adjust the opacity of the background image. Lower values make the image more transparent.</value>
+        <value>Lower values darken the image independently of the application theme.</value>
+    </data>
+    <data name="BackgroundImagePlacementTitle" xml:space="preserve">
+        <value>Image placement</value>
+    </data>
+    <data name="BackgroundImagePlacementDescription" xml:space="preserve">
+        <value>Keep the complete image at one edge and fill the rest with a blurred copy.</value>
+    </data>
+    <data name="BackgroundImagePlacementDisabledDescription" xml:space="preserve">
+        <value>Only available for “Edge blend”. Select it to adjust placement.</value>
+    </data>
+    <data name="BackgroundImageLeft" xml:space="preserve">
+        <value>Left</value>
+    </data>
+    <data name="BackgroundImageRight" xml:space="preserve">
+        <value>Right</value>
+    </data>
+    <data name="BackgroundImageTop" xml:space="preserve">
+        <value>Top</value>
+    </data>
+    <data name="BackgroundImageBottom" xml:space="preserve">
+        <value>Bottom</value>
+    </data>
+    <data name="BackgroundImageBlurTitle" xml:space="preserve">
+        <value>Background blur</value>
+    </data>
+    <data name="BackgroundImageBlurDescription" xml:space="preserve">
+        <value>Blur the extended background without changing the original image sharpness.</value>
+    </data>
+    <data name="BackgroundImageModeTitle" xml:space="preserve">
+        <value>Image presentation</value>
+    </data>
+    <data name="BackgroundImageModeDescription" xml:space="preserve">
+        <value>Presentation and image strength are saved separately for light and dark themes.</value>
+    </data>
+    <data name="BackgroundImageSideBlend" xml:space="preserve">
+        <value>Edge blend</value>
+    </data>
+    <data name="BackgroundImageCenteredBlend" xml:space="preserve">
+        <value>Centered image</value>
+    </data>
+    <data name="BackgroundImageBlurred" xml:space="preserve">
+        <value>Soft backdrop</value>
+    </data>
+    <data name="BackgroundImageLightOpacityTitle" xml:space="preserve">
+        <value>Background image opacity</value>
+    </data>
+    <data name="BackgroundImageLightOpacityDescription" xml:space="preserve">
+        <value>Lower values fade the image into a pale surface without darkening it.</value>
     </data>
     <data name="AgentConnectionRetry" xml:space="preserve">
         <value>Agent connection retry ({0})...</value>
@@ -1489,14 +1669,27 @@
     </data>
 
 
+    <data name="Preset" xml:space="preserve">
+        <value>Preset</value>
+    </data>
+
     <data name="ResourcePresetConfig" xml:space="preserve">
         <value>Resource Preset Config</value>
     </data>
     <data name="UseFingerprintMatching" xml:space="preserve">
         <value>Use Fingerprint Matching</value>
     </data>
-    <data name="LiveView" xml:space="preserve">
+<data name="LiveView" xml:space="preserve">
         <value>Live View</value>
+    </data>
+    <data name="LiveViewNoImageReasonAdb" xml:space="preserve">
+        <value>Possible causes: emulator window minimized/screen off, incompatible screencap mode, or device not fully started</value>
+    </data>
+    <data name="LiveViewNoImageReasonWindow" xml:space="preserve">
+        <value>Possible causes: target window minimized/hidden/occluded, incompatible screencap mode</value>
+    </data>
+    <data name="LiveViewNoImageWarning" xml:space="preserve">
+        <value>Live view is connected but no frame is available ({0}), {1}</value>
     </data>
     <data name="Running" xml:space="preserve">
         <value>Running</value>
@@ -1513,8 +1706,11 @@
     <data name="PlayCoverBundleIdentifier" xml:space="preserve">
         <value>Bundle Identifier</value>
     </data>
-    <data name="PlayCoverAddressEmpty" xml:space="preserve">
+<data name="PlayCoverAddressEmpty" xml:space="preserve">
         <value>PlayCover address cannot be empty</value>
+    </data>
+    <data name="PlayCoverEditor" xml:space="preserve">
+        <value>PlayCover Editor</value>
     </data>
     <data name="Reconnect" xml:space="preserve">
         <value>Reconnect</value>
@@ -1535,7 +1731,7 @@
         <value>Rename</value>
     </data>
     <data name="TaskRenamePlaceholder" xml:space="preserve">
-        <value>Enter a custom display name (optional)</value>
+        <value>Enter configuration name</value>
     </data>
     <data name="TaskRemark" xml:space="preserve">
         <value>Remark</value>
@@ -1550,7 +1746,7 @@
             <value>Administrator Permission Required</value>
         </data>
         <data name="AdminPermissionRequiredDetail" xml:space="preserve">
-            <value>The target process is running with administrator privileges. Please restart this application as administrator.</value>
+            <value>The current controller requires administrator privileges. Please restart this application as administrator.</value>
         </data>
         <data name="StartupErrorTitle" xml:space="preserve">
             <value>Startup Failed</value>
@@ -1566,6 +1762,17 @@
         </data>
         <data name="MSVC2022Missing" xml:space="preserve">
             <value>Missing runtime detected. Please try to download and install the latest Microsoft Visual C++ Redistributable (x64).</value>
+        </data>
+        <data name="MaaNativeLibraryMissing" xml:space="preserve">
+            <value>Missing MAA dependency files were detected. Please re-extract or reinstall the application completely.</value>
+        </data>
+        <data name="MaaNativeLibraryMissingDetail" xml:space="preserve">
+            <value>Missing files: {0}
+
+Suggested directory to check:
+{1}
+
+Please do not copy only the main executable by itself.</value>
         </data>
         <data name="MSVC2022DownloadLink" xml:space="preserve">
             <value>Download Link: https://aka.ms/vs/17/release/vc_redist.x64.exe</value>
@@ -1618,8 +1825,516 @@
         <data name="TempDirWarningHint" xml:space="preserve">
             <value>Tip: It is recommended to extract to a dedicated folder, e.g. "D:\MFA", avoid Desktop or Download folders for better management.</value>
         </data>
-        <data name="ExitProgram" xml:space="preserve">
-            <value>Exit Program</value>
-        </data>
-    </root>
+    <data name="ExitProgram" xml:space="preserve">
+        <value>Exit Program</value>
+    </data>
+    <data name="PreventSleep" xml:space="preserve">
+        <value>Prevent Sleep</value>
+    </data>
+    <data name="Search" xml:space="preserve">
+        <value>Search...</value>
+    </data>
+    <data name="Config" xml:space="preserve">
+        <value>Config</value>
+    </data>
+    <data name="TutorialStepConnectTitle" xml:space="preserve">
+        <value>Toolbar Overview</value>
+    </data>
+    <data name="TutorialStepConnectDesc" xml:space="preserve">
+        <value>This is the top toolbar containing resource switching, controller selection, device connection and more. Let's walk through each one.</value>
+    </data>
+    <data name="TutorialStepAddTaskTitle" xml:space="preserve">
+        <value>Task List</value>
+    </data>
+    <data name="TutorialStepAddTaskDesc" xml:space="preserve">
+        <value>Check the tasks you want to run in the task list. Drag to reorder. Click the settings icon on the right side of each task to view its detailed parameters in the Task Settings panel.</value>
+    </data>
+    <data name="TutorialStepMultiConfigTitle" xml:space="preserve">
+        <value>Manage Configurations</value>
+    </data>
+    <data name="TutorialStepMultiConfigDesc" xml:space="preserve">
+        <value>Step 3: Create or switch configurations via the top tab bar — e.g. one for daily automation, another for real-time tools. Each config has independent tasks and device settings.</value>
+    </data>
+    <data name="TutorialNext" xml:space="preserve">
+        <value>Next</value>
+    </data>
+    <data name="TutorialPrevious" xml:space="preserve">
+        <value>Previous</value>
+    </data>
+    <data name="TutorialFinish" xml:space="preserve">
+        <value>Got it</value>
+    </data>
+    <data name="TutorialStepTaskOptionsTitle" xml:space="preserve">
+        <value>Task Settings</value>
+    </data>
+    <data name="TutorialStepTaskOptionsDesc" xml:space="preserve">
+        <value>This panel shows detailed parameter settings for the selected task. Click the settings icon next to different tasks in the task list to switch between their options.</value>
+    </data>
+    <data name="TutorialStepSettingsTitle" xml:space="preserve">
+        <value>Settings</value>
+    </data>
+    <data name="TutorialStepSettingsDesc" xml:space="preserve">
+        <value>Click the settings icon at the bottom of the left sidebar to configure global options like theme, language, and notifications.</value>
+    </data>
+    <data name="TutorialStepResourceTitle" xml:space="preserve">
+        <value>Resource Switching</value>
+    </data>
+    <data name="TutorialStepResourceDesc" xml:space="preserve">
+        <value>Use this dropdown to switch between different resource packs. Different packs may contain different task sets and configurations.</value>
+    </data>
+    <data name="TutorialStepControllerTitle" xml:space="preserve">
+        <value>Controller Type</value>
+    </data>
+    <data name="TutorialStepControllerDesc" xml:space="preserve">
+        <value>Select the controller type: Desktop, Desktop-Alt, Desktop-Foreground, or Android, etc. Choose the connection method that fits your use case.</value>
+    </data>
+    <data name="TutorialStepDeviceTitle" xml:space="preserve">
+        <value>Device Selection</value>
+    </data>
+    <data name="TutorialStepDeviceDesc" xml:space="preserve">
+        <value>Select the target device or window to connect to. The dropdown shows currently available devices.</value>
+    </data>
+    <data name="TutorialStepConnectionTitle" xml:space="preserve">
+        <value>Connection Controls</value>
+    </data>
+    <data name="TutorialStepConnectionDesc" xml:space="preserve">
+        <value>Here you'll find buttons to refresh the device list, reconnect, and a connection status indicator (green = connected, red = disconnected). Click "Start Task" to run your checked tasks.</value>
+    </data>
+    <data name="TutorialStepLogTitle" xml:space="preserve">
+        <value>Run Log</value>
+    </data>
+    <data name="TutorialStepLogDesc" xml:space="preserve">
+        <value>Log messages during task execution are displayed here for real-time monitoring and troubleshooting.</value>
+    </data>
+    <data name="TutorialStepSelectAllTitle" xml:space="preserve">
+        <value>Select All / Deselect All</value>
+    </data>
+    <data name="TutorialStepSelectAllDesc" xml:space="preserve">
+        <value>These two buttons quickly check or uncheck all tasks. The left one is "Select All" and the right one is "Deselect All".</value>
+    </data>
+    <data name="TutorialStepAddTaskBtnTitle" xml:space="preserve">
+        <value>Add &amp; Reset Tasks</value>
+    </data>
+    <data name="TutorialStepAddTaskBtnDesc" xml:space="preserve">
+        <value>The "Add Task" button adds new tasks to the list; the "Reset Tasks" button restores the task list to its default state.</value>
+    </data>
+    <data name="TutorialStepResetTaskTitle" xml:space="preserve">
+        <value>Start Tasks</value>
+    </data>
+    <data name="TutorialStepResetTaskDesc" xml:space="preserve">
+        <value>Click this button to start executing checked tasks. Click again while running to stop.</value>
+    </data>
+    <data name="TutorialStepTaskInteractTitle" xml:space="preserve">
+        <value>Task Interaction Tips</value>
+    </data>
+    <data name="TutorialStepTaskInteractDesc" xml:space="preserve">
+        <value>Left-click the checkbox to check/uncheck a task; right-click the checkbox to set it to "run only once" (indeterminate state).</value>
+    </data>
+    <data name="TutorialStepTaskItemTipTitle" xml:space="preserve">
+        <value>Task Item Actions</value>
+    </data>
+    <data name="TutorialStepTaskItemTipDesc" xml:space="preserve">
+        <value>Right-click a task item to open a context menu for running individually, adding remarks, or deleting. Click the settings icon on the right to view task parameters.</value>
+    </data>
+    <data name="TutorialStepExportLogTitle" xml:space="preserve">
+        <value>Export Log</value>
+    </data>
+    <data name="TutorialStepExportLogDesc" xml:space="preserve">
+        <value>Click this button to export run logs to a file for troubleshooting or sharing with developers.</value>
+    </data>
+    <data name="TutorialStepSettingsPageTitle" xml:space="preserve">
+        <value>Settings Page</value>
+    </data>
+    <data name="TutorialStepSettingsPageDesc" xml:space="preserve">
+        <value>This is the Settings page. Use the side or top navigation bar to quickly jump to different setting categories. The right side shows detailed settings for the selected category.</value>
+    </data>
+    <data name="TutorialStepStartupSettingsTitle" xml:space="preserve">
+        <value>Startup Settings</value>
+    </data>
+    <data name="TutorialStepStartupSettingsDesc" xml:space="preserve">
+        <value>Configure automatic actions before and after tasks, emulator/game launch path, startup parameters, and wait time here.</value>
+    </data>
+    <data name="TutorialStepBeforeAfterTaskTitle" xml:space="preserve">
+        <value>Before &amp; After Task Actions</value>
+    </data>
+    <data name="TutorialStepBeforeAfterTaskDesc" xml:space="preserve">
+        <value>"Before Task" automatically runs a specified action before tasks start (e.g., navigate to a specific screen); "After Task" runs after all tasks complete (e.g., exit game, close emulator).</value>
+    </data>
+    <data name="TutorialStepSoftwarePathTitle" xml:space="preserve">
+        <value>Set Launch Path</value>
+    </data>
+    <data name="TutorialStepSoftwarePathDesc" xml:space="preserve">
+        <value>Set the emulator or game launch path here for fully automated operation. Note: You must select "Launch Game" or "Launch &amp; Execute" in Connection Actions, or enable "Try to launch on connection failure" in Connection Settings for the launch path to take effect.</value>
+    </data>
+    <data name="TutorialStepRewatchTitle" xml:space="preserve">
+        <value>Re-watch Tutorial</value>
+    </data>
+    <data name="TutorialStepRewatchDesc" xml:space="preserve">
+        <value>If you need to review this tutorial later, you can find the "Tutorial" button at the bottom of Settings → About page to re-watch it anytime.</value>
+    </data>
+    <data name="Tutorial" xml:space="preserve">
+        <value>Tutorial</value>
+    </data>
+    <data name="SpecialTask" xml:space="preserve">
+        <value>Special Tasks</value>
+    </data>
+    <data name="SpecialTask_Countdown" xml:space="preserve">
+        <value>Countdown</value>
+    </data>
+    <data name="SpecialTask_TimedWait" xml:space="preserve">
+        <value>Timed Wait</value>
+    </data>
+    <data name="SpecialTask_Toast" xml:space="preserve">
+        <value>Toast Notification</value>
+    </data>
+    <data name="SpecialTask_CustomProgram" xml:space="preserve">
+        <value>Custom Program</value>
+    </data>
+    <data name="SpecialTask_KillProcess" xml:space="preserve">
+        <value>Kill Process</value>
+    </data>
+    <data name="SpecialTask_ComputerOperation" xml:space="preserve">
+        <value>Computer Operation</value>
+    </data>
+    <data name="SpecialTask_Webhook" xml:space="preserve">
+        <value>Webhook</value>
+    </data>
+    <data name="SpecialTask_SwitchInstance" xml:space="preserve">
+        <value>Switch Instance</value>
+    </data>
+    <data name="SpecialTask_CountdownDesc" xml:space="preserve">
+        <value>Continues to the next task after the specified seconds, supports `1~86400` seconds (24 hours), useful for adding delays between tasks.</value>
+    </data>
+    <data name="SpecialTask_TimedWaitDesc" xml:space="preserve">
+        <value>Pauses the task queue until a specified time of day (hour:minute). If the time has already passed today, waits until that time tomorrow.</value>
+    </data>
+    <data name="SpecialTask_ToastDesc" xml:space="preserve">
+        <value>Displays a toast notification with a custom message, useful for alerting when a certain point in the task queue is reached.</value>
+    </data>
+    <data name="SpecialTask_CustomProgramDesc" xml:space="preserve">
+        <value>Launches an external program or script, supports specifying program path and startup arguments, can optionally wait for the program to exit before continuing.</value>
+    </data>
+    <data name="SpecialTask_KillProcessDesc" xml:space="preserve">
+        <value>Terminates a running process by name, useful for closing games or other applications as part of the task flow.</value>
+    </data>
+    <data name="SpecialTask_ComputerOperationDesc" xml:space="preserve">
+        <value>Performs a system-level operation such as shutdown, restart, sleep or hibernate, useful for automated power management after long task runs.</value>
+    </data>
+    <data name="SpecialTask_WebhookDesc" xml:space="preserve">
+        <value>Sends an HTTP request to a specified URL with custom request body, useful for integrating with external services or automation platforms.</value>
+    </data>
+    <data name="SpecialTask_SwitchInstanceDesc" xml:space="preserve">
+        <value>Stops the current instance, switches to the target instance (optionally itself), reconnects the emulator, and starts the target queue. Useful for multi-account rotation or single-instance looping.</value>
+    </data>
+    <data name="SpecialTask_CountdownSeconds" xml:space="preserve">
+        <value>Countdown (seconds)</value>
+    </data>
+    <data name="SpecialTask_SwitchInstanceTarget" xml:space="preserve">
+        <value>Target Instance</value>
+    </data>
+    <data name="SpecialTask_WaitUntilTime" xml:space="preserve">
+        <value>Wait until (HH:MM)</value>
+    </data>
+    <data name="SpecialTask_NotificationTitle" xml:space="preserve">
+        <value>Notification Title</value>
+    </data>
+    <data name="SpecialTask_NotificationContent" xml:space="preserve">
+        <value>Notification Content</value>
+    </data>
+    <data name="SpecialTask_ProgramPath" xml:space="preserve">
+        <value>Program Path</value>
+    </data>
+    <data name="SpecialTask_Arguments" xml:space="preserve">
+        <value>Arguments</value>
+    </data>
+    <data name="SpecialTask_WaitForExit" xml:space="preserve">
+        <value>Wait for Exit</value>
+    </data>
+    <data name="SpecialTask_KillSelfProcess" xml:space="preserve">
+        <value>Kill Self Process</value>
+    </data>
+    <data name="SpecialTask_KillSelfProcessDesc" xml:space="preserve">
+        <value>When enabled, terminates this application itself; when disabled, you can enter another process name to terminate.</value>
+    </data>
+    <data name="SpecialTask_ProcessSettings" xml:space="preserve">
+        <value>Process Settings</value>
+    </data>
+    <data name="SpecialTask_ProcessName" xml:space="preserve">
+        <value>Process Name</value>
+    </data>
+    <data name="SpecialTask_OperationType" xml:space="preserve">
+        <value>Operation Type</value>
+    </data>
+    <data name="SpecialTask_RequestMethod" xml:space="preserve">
+        <value>Request Method</value>
+    </data>
+    <data name="SpecialTask_RequestBody" xml:space="preserve">
+        <value>Request Body</value>
+    </data>
+    <data name="SpecialTask_SelectProgram" xml:space="preserve">
+        <value>Select Program</value>
+    </data>
+    <data name="SpecialTask_ProcessNamePlaceholder" xml:space="preserve">
+        <value>e.g. notepad.exe</value>
+    </data>
+    <data name="SpecialTask_ProcessNameExample" xml:space="preserve">
+        <value>e.g. notepad.exe</value>
+    </data>
+    <data name="SpecialTask_Shutdown" xml:space="preserve">
+        <value>Shutdown</value>
+    </data>
+    <data name="SpecialTask_Restart" xml:space="preserve">
+        <value>Restart</value>
+    </data>
+    <data name="SpecialTask_Sleep" xml:space="preserve">
+        <value>Sleep</value>
+    </data>
+    <data name="SpecialTask_Hibernate" xml:space="preserve">
+        <value>Hibernate</value>
+    </data>
+    <data name="InstanceSelectTooltip" xml:space="preserve">
+        <value>Select Instance</value>
+    </data>
+    <data name="InstanceAddTooltip" xml:space="preserve">
+        <value>Add Instance</value>
+    </data>
+    <data name="InstanceAddFollowLast" xml:space="preserve">
+        <value>Follow Rightmost Config</value>
+    </data>
+    <data name="InstancePresetTaskCountFormat" xml:space="preserve">
+        <value>{0}/{1} tasks</value>
+    </data>
+    <data name="ExpandDescription" xml:space="preserve">
+        <value>Expand description</value>
+    </data>
+    <data name="CollapseDescription" xml:space="preserve">
+        <value>Collapse description</value>
+    </data>
+    <data name="InstanceCannotCloseLast" xml:space="preserve">
+        <value>Cannot close the last instance</value>
+    </data>
+    <data name="InstanceRunningCloseConfirm" xml:space="preserve">
+        <value>Instance is running. Are you sure you want to stop and close it?</value>
+    </data>
+    <data name="InstanceCloseTitle" xml:space="preserve">
+        <value>Close Instance</value>
+    </data>
+    <data name="InstanceRunningCannotClose" xml:space="preserve">
+        <value>This instance is running. Please stop the task before closing.</value>
+    </data>
+    <data name="InstanceTimerReassigned" xml:space="preserve">
+        <value>Instance "{0}" has been closed. Its scheduled tasks have been reassigned to another instance.</value>
+    </data>
+    <data name="MonitorSortDefault" xml:space="preserve">
+        <value>Default</value>
+    </data>
+    <data name="MonitorSortByStatus" xml:space="preserve">
+        <value>By Status</value>
+    </data>
+    <data name="MonitorSortByName" xml:space="preserve">
+        <value>By Name</value>
+    </data>
+    <data name="MonitorSortByCreatedTime" xml:space="preserve">
+        <value>By Created Time</value>
+    </data>
+    <data name="MonitorForceRefresh" xml:space="preserve">
+        <value>Force refresh</value>
+    </data>
+    <data name="MonitorFullScreen" xml:space="preserve">
+        <value>Full screen</value>
+    </data>
+    <data name="MonitorCopyScreenshot" xml:space="preserve">
+        <value>Copy screenshot</value>
+    </data>
+    <data name="MonitorDisconnect" xml:space="preserve">
+        <value>Disconnect</value>
+    </data>
+    <data name="MonitorTryConnect" xml:space="preserve">
+        <value>Try connect</value>
+    </data>
+    <data name="MonitorLiveBadge" xml:space="preserve">
+        <value>LIVE</value>
+    </data>
+    <data name="ZoomOut" xml:space="preserve">
+        <value>Zoom out</value>
+    </data>
+    <data name="ZoomIn" xml:space="preserve">
+        <value>Zoom in</value>
+    </data>
+    <data name="TimerStopConnectedProcess" xml:space="preserve">
+        <value>Close connected process</value>
+    </data>
+    <data name="TimerStopMFA" xml:space="preserve">
+        <value>Close This App</value>
+    </data>
+    <data name="AddTimer" xml:space="preserve">
+        <value>Add Timer</value>
+    </data>
+    <data name="RemoveTimer" xml:space="preserve">
+        <value>Remove Timer</value>
+    </data>
+  <data name="InstanceDropdownSearch" xml:space="preserve">
+    <value>Search configs</value>
+  </data>
+  <data name="InstanceDropdownOpenConfigs" xml:space="preserve">
+    <value>Open configs</value>
+  </data>
+  <data name="InstanceDropdownRecentClosed" xml:space="preserve">
+    <value>Recently closed</value>
+  </data>
+  <data name="InstanceDropdownNoOpenConfigs" xml:space="preserve">
+    <value>No open configs</value>
+  </data>
+  <data name="InstanceDropdownNoRecentClosed" xml:space="preserve">
+    <value>暂无Recently closed记录</value>
+  </data>
+  <data name="InstanceDropdownCloseConfig" xml:space="preserve">
+    <value>Close config</value>
+  </data>
+  <data name="InstanceDropdownJustNow" xml:space="preserve">
+    <value>Just now</value>
+  </data>
+  <data name="GlobalBatchStartup" xml:space="preserve">
+    <value>Batch start on launch</value>
+  </data>
+  <data name="GlobalBatchStartupDescription" xml:space="preserve">
+    <value>When enabled, app launch and start timers run all instances using the settings below.</value>
+  </data>
+  <data name="InstanceStartupSettings" xml:space="preserve">
+    <value>Instance startup settings</value>
+  </data>
+  <data name="RefreshInstanceList" xml:space="preserve">
+    <value>Refresh instance list</value>
+  </data>
+  <data name="IncludeInBatchStartup" xml:space="preserve"><value>Include in batch startup</value></data>
+  <data name="ExtraLaunchItems" xml:space="preserve"><value>Additional launch items</value></data>
+  <data name="ExtraLaunchItem" xml:space="preserve"><value>Additional launch item</value></data>
+  <data name="AddExtraLaunchItem" xml:space="preserve"><value>Add launch item</value></data>
+  <data name="RemoveExtraLaunchItem" xml:space="preserve"><value>Remove launch item</value></data>
+  <data name="LaunchItemName" xml:space="preserve"><value>Launch item name</value></data>
+  <data name="VirtualGamepadType" xml:space="preserve"><value>Virtual gamepad type</value></data>
+  <data name="CopyInstanceId" xml:space="preserve"><value>Copy instance ID</value></data>
+  <data name="HelpImproveSoftware" xml:space="preserve"><value>Help improve the software</value></data>
+  <data name="HelpImproveSoftwareDescription" xml:space="preserve"><value>Send anonymous crash reports, task results, and relevant logs and error screenshots from failed tasks to help resource authors diagnose issues.</value></data>
+  <data name="ExportInstanceConfig" xml:space="preserve"><value>Export instance configuration</value></data>
+  <data name="ImportInstanceConfig" xml:space="preserve"><value>Import instance configuration</value></data>
+  <data name="ExportToClipboard" xml:space="preserve"><value>Copy to clipboard</value></data>
+  <data name="ExportToFile" xml:space="preserve"><value>Export to file</value></data>
+  <data name="ImportFromClipboard" xml:space="preserve"><value>Import from clipboard</value></data>
+  <data name="ImportFromFile" xml:space="preserve"><value>Import from file</value></data>
+  <data name="ExportInstanceConfigSuccess" xml:space="preserve"><value>Instance configuration exported.</value></data>
+  <data name="ExportInstanceConfigFailed" xml:space="preserve"><value>Failed to export the instance configuration.</value></data>
+  <data name="ImportInstanceConfigSuccess" xml:space="preserve"><value>Instance configuration imported with {0} tasks.</value></data>
+  <data name="ImportInstanceConfigInvalid" xml:space="preserve"><value>The instance configuration could not be recognized.</value></data>
+  <data name="ImportInstanceConfigProjectMismatch" xml:space="preserve"><value>This configuration belongs to another project.</value></data>
+  <data name="ImportInstanceConfigUnsupportedVersion" xml:space="preserve"><value>This configuration version is not supported.</value></data>
+  <data name="DroppedResourceNameMismatch" xml:space="preserve">
+    <value>Resource name mismatch: the package contains "{0}", but the current resource is "{1}".</value>
+  </data>
+  <data name="DroppedResourcePackageInvalid" xml:space="preserve">
+    <value>This archive is not a valid resource update package.</value>
+  </data>
+  <data name="DroppedResourceUpdateConfirm" xml:space="preserve">
+    <value>A resource update package for "{0}" was detected.
+Current version: {1}
+Package version: {2}
+
+Update using this archive?</value>
+  </data>
+  <data name="DroppedResourceVersionTooLow" xml:space="preserve">
+    <value>Package version {0} is older than the current version {1}.</value>
+  </data>
+  <data name="StopTaskBeforeUpdateResource" xml:space="preserve">
+    <value>Stop the running task before updating resources.</value>
+  </data>
+  <data name="DroppedResourceRidMismatch" xml:space="preserve">
+    <value>Resource ID mismatch: the package contains "{0}", but the current resource is "{1}".</value>
+  </data>
+  <!-- Android mobile interface -->
+  <data name="AccentColor" xml:space="preserve"><value>Accent color</value></data>
+  <data name="Appearance" xml:space="preserve"><value>Appearance</value></data>
+  <data name="ConfigurationActive" xml:space="preserve"><value>Switched to this configuration</value></data>
+  <data name="ConfigurationAdded" xml:space="preserve"><value>Configuration added</value></data>
+  <data name="ConfigurationDeleted" xml:space="preserve"><value>Configuration deleted</value></data>
+  <data name="ConfigurationRenamed" xml:space="preserve"><value>Configuration renamed</value></data>
+  <data name="Configurations" xml:space="preserve"><value>Configurations</value></data>
+  <data name="CurrentConfiguration" xml:space="preserve"><value>Current configuration</value></data>
+  <data name="Dark" xml:space="preserve"><value>Dark</value></data>
+  <data name="DisplayLanguage" xml:space="preserve"><value>Display language</value></data>
+  <data name="ForceScheduledStartDescription" xml:space="preserve"><value>Stop the current task, then start the scheduled task</value></data>
+  <data name="Idle" xml:space="preserve"><value>Idle</value></data>
+  <data name="Language" xml:space="preserve"><value>Language</value></data>
+  <data name="Light" xml:space="preserve"><value>Light</value></data>
+  <data name="RuntimeReady" xml:space="preserve"><value>Initializing controller</value></data>
+  <data name="Schedule" xml:space="preserve"><value>Schedule</value></data>
+  <data name="ScheduleDescription" xml:space="preserve"><value>Configure when tasks start automatically</value></data>
+  <data name="SingleActiveConfiguration" xml:space="preserve"><value>Only one configuration can run at a time</value></data>
+  <data name="StartStop" xml:space="preserve"><value>Task controls</value></data>
+  <data name="StartTasks" xml:space="preserve"><value>Start tasks</value></data>
+  <data name="StopBeforeDelete" xml:space="preserve"><value>Stop this configuration before deleting it</value></data>
+  <data name="StopBeforeSwitch" xml:space="preserve"><value>Stop the current task before switching configurations</value></data>
+  <data name="StopTasks" xml:space="preserve"><value>Stop tasks</value></data>
+  <data name="TargetPackage" xml:space="preserve"><value>Target app package</value></data>
+  <data name="TaskQueue" xml:space="preserve"><value>Task queue</value></data>
+  <data name="TaskQueueDescription" xml:space="preserve"><value>Select tasks and adjust their execution order</value></data>
+  <data name="Tasks" xml:space="preserve"><value>Tasks</value></data>
+  <data name="ThemeMode" xml:space="preserve"><value>Theme mode</value></data>
+  <data name="UserLogs" xml:space="preserve"><value>User logs</value></data>
+  <data name="VirtualAlreadyRunning" xml:space="preserve"><value>Virtual display is already running</value></data>
+  <data name="VirtualAppLaunched" xml:space="preserve"><value>App launched on the virtual display</value></data>
+  <data name="VirtualCreateFailed" xml:space="preserve"><value>Failed to create virtual display</value></data>
+  <data name="VirtualDisplay" xml:space="preserve"><value>Virtual display</value></data>
+  <data name="VirtualLaunchFailed" xml:space="preserve"><value>Failed to launch app</value></data>
+  <data name="VirtualNoActivityOptions" xml:space="preserve"><value>Unable to create app launch options</value></data>
+  <data name="VirtualNoDisplayManager" xml:space="preserve"><value>Android display manager is unavailable</value></data>
+  <data name="VirtualOperationFailed" xml:space="preserve"><value>Virtual display operation failed</value></data>
+  <data name="VirtualPackageNotFound" xml:space="preserve"><value>Target app was not found</value></data>
+  <data name="VirtualPackageRequired" xml:space="preserve"><value>Enter the target app package name</value></data>
+  <data name="VirtualRequiresAndroid8" xml:space="preserve"><value>Virtual display requires Android 8.0 or later</value></data>
+  <data name="VirtualStarted" xml:space="preserve"><value>Virtual display started</value></data>
+  <data name="VirtualStopped" xml:space="preserve"><value>Virtual display is not running</value></data>
+  <data name="VirtualStoppedDone" xml:space="preserve"><value>Virtual display stopped</value></data>
+  <data name="VirtualUnsupported" xml:space="preserve"><value>Controller is not connected; preview is unavailable</value></data>
+  <data name="Blue" xml:space="preserve"><value>Blue</value></data>
+  <data name="Green" xml:space="preserve"><value>Green</value></data>
+  <data name="Red" xml:space="preserve"><value>Red</value></data>
+  <data name="Orange" xml:space="preserve"><value>Orange</value></data>
+  <data name="Purple" xml:space="preserve"><value>Purple</value></data>
+  <data name="AndroidVirtualDisplayMode" xml:space="preserve"><value>Background · Virtual display</value></data>
+  <data name="AndroidCurrentScreenMode" xml:space="preserve"><value>Foreground · Current screen</value></data>
+  <data name="CurrentScreen" xml:space="preserve"><value>Current screen</value></data>
+  <data name="RestoreInputResourceDefault" xml:space="preserve"><value>Restore this field to its default</value></data>
+  <data name="RestoreGroupResourceDefaults" xml:space="preserve"><value>Restore this group to defaults</value></data>
+  <data name="RestoreResourceDefaultsConfirmation" xml:space="preserve"><value>Restore {1} item(s) in “{0}” to their defaults; they will then follow the resource's defaults. These are not preset values. Sub-option settings are kept.</value></data>
+  <data name="RestoreResourceDefaultsConfirm" xml:space="preserve"><value>Restore group</value></data>
+  <data name="ResetTasksToPreset" xml:space="preserve"><value>Reset to preset “{0}”</value></data>
+  <data name="ResumeInterruptedQueue" xml:space="preserve"><value>When restarting the queue, resume from the first unfinished task (succeeded tasks are skipped)</value></data>
+  <data name="TaskConfigurationTitle" xml:space="preserve"><value>Task configuration</value></data>
+  <data name="TaskCleanupPaused" xml:space="preserve"><value>Many tasks were not found in the resource. Automatic cleanup is paused. Please check the resource package.</value></data>
+  <data name="TaskMissingFromResource" xml:space="preserve"><value>This task is no longer in the resource. If it is still missing the next time the application starts, it will be removed automatically.</value></data>
+  <data name="TaskConfigurationReadFailed" xml:space="preserve"><value>Failed to read the task configuration. The original configuration has been preserved. See the logs for details.</value></data>
+  <data name="TaskConfigurationDefinitionsNotLoaded" xml:space="preserve"><value>The resource&apos;s task definitions have not fully loaded. The original task configuration has been preserved. See the logs for details.</value></data>
+  <data name="TaskConfigurationDefinitionsInvalid" xml:space="preserve"><value>The resource&apos;s task definitions are invalid. The original task configuration has been preserved. Check the resource package and see the logs for details.</value></data>
+  <data name="TaskConfigurationSaveFailed" xml:space="preserve"><value>Failed to save the task configuration. The original configuration has been preserved. See the logs for details.</value></data>
+  <data name="TaskConfigurationInstanceDeleted" xml:space="preserve"><value>This instance has been deleted. Its task configuration cannot be saved. See the logs for details.</value></data>
+  <data name="TaskConfigurationSyncFailed" xml:space="preserve"><value>Failed to synchronize the task configuration. Task execution has been blocked. See the logs for details.</value></data>
+  <data name="OptionCaseDefinitionInvalid" xml:space="preserve"><value>This option has missing choices or duplicate choice names. Please check the resource package.</value></data>
+  <data name="OptionSavedSelectionInvalid" xml:space="preserve"><value>The saved selection is no longer valid. Please select an option again.</value></data>
+  <data name="OptionDefaultCaseUnavailable" xml:space="preserve"><value>The default choice specified by the resource is unavailable. Check the resource package or select another choice.</value></data>
+  <data name="TaskExecutionBlockedByOptions" xml:space="preserve"><value>Invalid global, resource, or controller options blocked these tasks: {0}. Reselect the options or correct their input in the options panel.</value></data>
+  <data name="TaskSkippedInvalidOptions" xml:space="preserve"><value>Task skipped because its options are invalid: {0}. Reselect the options or correct their input in the options panel.</value></data>
+  <data name="ExportLogSplitArchive" xml:space="preserve">
+      <value>Export log as split archive</value>
+  </data>
+    <data name="AutoStartUnavailableInMultiInstance" xml:space="preserve">
+        <value>Auto-start tasks are unavailable in multi-instance mode</value>
+    </data>
+</root>
+
+
+
+
+
+
+
 

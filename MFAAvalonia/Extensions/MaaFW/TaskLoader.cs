@@ -3,11 +3,10 @@ using MFAAvalonia.Helper;
 using MFAAvalonia.Helper.ValueType;
 using MFAAvalonia.ViewModels.Other;
 using MFAAvalonia.ViewModels.Pages;
-using Newtonsoft.Json;
+using MFAAvalonia.ViewModels.UsersControls.Settings;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.IO;
 using System.Linq;
 
 namespace MFAAvalonia.Extensions.MaaFW;
@@ -24,153 +23,112 @@ public class TaskLoader(MaaInterface? maaInterface, TaskQueueViewModel taskQueue
     /// <summary>
     /// 加载任务列表
     /// </summary>
-    public void LoadTasks(
+    private static readonly string ClientLaunchId = Guid.NewGuid().ToString("N");
+    private bool _initialLoadAttempted;
+
+    public void UpdateInterface(MaaInterface? value) => maaInterface = value;
+
+    public bool LoadTasks(
         List<MaaInterface.MaaInterfaceTask> tasks,
         ObservableCollection<DragItemViewModel> tasksSource,
         ref bool firstTask,
         IList<DragItemViewModel>? oldDrags = null)
     {
-        // Keep interface definitions separate from editable task state, including Copilot's defaults.
-        tasks = tasks.Select(task => task.Clone()).ToList();
-        var instanceConfig = taskQueueViewModel.Processor.InstanceConfiguration;
-        var currentTasks = instanceConfig.GetValue(ConfigurationKeys.CurrentTasks, new List<string>());
-        if (currentTasks.Any(t => t.Contains(OLD_SEPARATOR) && !t.Contains(NEW_SEPARATOR)))
+        var allowRemoval = !_initialLoadAttempted;
+        _initialLoadAttempted = true;
+        var config = taskQueueViewModel.Processor.InstanceConfiguration;
+        using var publication = taskQueueViewModel.SuppressTaskStateSaving();
+        var failureKey = LangKeys.TaskConfigurationReadFailed;
+        try
         {
-            currentTasks = currentTasks
-                .Select(item =>
-                {
-                    var parts = item.Split(OLD_SEPARATOR, 2);
-                    return parts.Length == 2 ? $"{parts[0]}{NEW_SEPARATOR}{parts[1]}" : item;
-                })
-                .Distinct()
-                .ToList();
-        }
-        // 如果传入了 oldDrags（用户当前的任务列表），优先使用它来保留用户的顺序和 check 状态
-        // 只有当 oldDrags 为空时，才从配置中读取
-        List<DragItemViewModel> drags;
-        if (oldDrags != null && oldDrags.Count > 0)
-        {
-            drags = oldDrags.ToList();
-        }
-        else
-        {
-            var items = instanceConfig.GetValue(ConfigurationKeys.TaskItems, new List<MaaInterface.MaaInterfaceTask>()) ?? new List<MaaInterface.MaaInterfaceTask>();
-            drags = items.Select(interfaceItem => new DragItemViewModel(interfaceItem) { OwnerViewModel = taskQueueViewModel }).ToList();
-        }
+            if (!config.TryReadTaskState(out var saved, out var readError))
+                throw new InvalidOperationException(readError);
+            failureKey = LangKeys.TaskConfigurationDefinitionsNotLoaded;
+            if (maaInterface?.Task == null)
+                throw new InvalidOperationException("资源任务定义未完整加载，已保留原任务配置。");
+            if (oldDrags != null)
+                saved.Tasks = oldDrags.Where(item => !item.IsResourceOptionItem && item.InterfaceItem != null)
+                    .Select(item => item.InterfaceItem!.Clone()).ToList();
 
-        if (firstTask)
-        {
-            DispatcherHelper.RunOnMainThread(InitializeResources);
-            firstTask = false;
-        }
-
-        var (updateList, removeList) = SynchronizeTaskItems(ref currentTasks, drags, tasks);
-        instanceConfig.SetValue(ConfigurationKeys.CurrentTasks, currentTasks);
-        
-        updateList.RemoveAll(d => removeList.Contains(d));
-
-        UpdateViewModels(updateList, tasks, tasksSource, reloadResourceOptions: oldDrags == null);
-    }
-
-    private void InitializeResources()
-    {
-        var instanceConfig = taskQueueViewModel.Processor.InstanceConfiguration;
-        var allResources = maaInterface?.Resources.Values.Count > 0
-            ? maaInterface.Resources.Values.ToList()
-            :
-            [
-                new()
-                {
-                    Name = "Default",
-                    Path = [MaaProcessor.ResourceBase]
-                }
-            ];
-
-        // 获取当前控制器的名称
-        var currentControllerName = GetCurrentControllerName();
-
-        // 根据控制器过滤资源
-        var filteredResources = FilterResourcesByController(allResources, currentControllerName);
-
-        foreach (var resource in filteredResources)
-        {
-            resource.InitializeDisplayName();
-        }
-        taskQueueViewModel.CurrentResources = new ObservableCollection<MaaInterface.MaaInterfaceResource>(filteredResources);
-        taskQueueViewModel.CurrentResource = instanceConfig.GetValue(ConfigurationKeys.Resource, string.Empty);
-        if (taskQueueViewModel.CurrentResources.Count > 0 && taskQueueViewModel.CurrentResources.All(r => r.Name != taskQueueViewModel.CurrentResource))
-            taskQueueViewModel.CurrentResource = taskQueueViewModel.CurrentResources[0].Name ?? "Default";
-    }
-
-    internal static List<MaaInterface.MaaInterfaceSelectOption> CreateResourceOptions(
-        MaaInterface.MaaInterfaceResource resource,
-        MaaInterface maaInterface,
-        List<MaaInterface.MaaInterfaceSelectOption>? savedOptions)
-    {
-        if (resource.Option is not { Count: > 0 } optionNames) return [];
-
-        // 收集所有子选项名称（这些选项不应该在顶级初始化）
-        var subOptionNames = new HashSet<string>();
-        foreach (var optionName in optionNames)
-        {
-            if (maaInterface.Option?.TryGetValue(optionName, out var interfaceOption) == true
-                && interfaceOption.Cases != null)
+            failureKey = LangKeys.TaskConfigurationDefinitionsInvalid;
+            var result = TaskQueueReconciler.Reconcile(saved, maaInterface, ClientLaunchId,
+                allowRemoval, AddTaskDialogViewModel.SpecialActionNames);
+            failureKey = LangKeys.TaskConfigurationSaveFailed;
+            if (!config.TryCommitTaskState(result.State, out var saveError))
             {
-                foreach (var caseOption in interfaceOption.Cases)
-                {
-                    if (caseOption.Option != null)
-                        subOptionNames.UnionWith(caseOption.Option);
-                }
+                failureKey = TaskConfigurationFeedback.GetSaveFailureKey(config);
+                throw new InvalidOperationException(saveError);
             }
-        }
+            failureKey = LangKeys.TaskConfigurationSyncFailed;
+            taskQueueViewModel.IsTaskConfigurationValid = true;
+            if (result.FollowingDefaultCount > 0)
+                LoggerHelper.Info($"选项值等于当前资源默认，已改为跟随默认：{result.FollowingDefaultCount} 项");
+            if (saved.SkippedNullTasks > 0)
+                LoggerHelper.Warning($"任务配置中有 {saved.SkippedNullTasks} 个空任务项（旧版本切换实例时误写），已忽略并清除");
 
-        return optionNames
-            .Where(optionName => !subOptionNames.Contains(optionName))
-            .Distinct()
-            .Select(optionName =>
+            if (firstTask)
             {
-                var savedOption = savedOptions?.FirstOrDefault(option => option.Name == optionName);
-                if (savedOption != null) return CloneResourceOption(savedOption);
-
-                var selectOption = new MaaInterface.MaaInterfaceSelectOption { Name = optionName };
-                SetDefaultOptionValue(maaInterface, selectOption);
-                return selectOption;
+                DispatcherHelper.RunOnMainThread(() => taskQueueViewModel.UpdateResourcesForController(
+                    config.GetValue(ConfigurationKeys.Resource, string.Empty)));
+                firstTask = false;
+            }
+            var previousRows = (oldDrags ?? taskQueueViewModel.TaskItemViewModels)
+                .Where(item => !item.IsResourceOptionItem)
+                .GroupBy(item => (item.InterfaceItem?.Name,
+                    item.InterfaceItem?.Entry != null && AddTaskDialogViewModel.SpecialActionNames.Contains(item.InterfaceItem.Entry)))
+                .ToDictionary(group => group.Key, group => new Queue<DragItemViewModel>(group));
+            var drags = result.State.Tasks.Select(task =>
+            {
+                var item = new DragItemViewModel(task) { OwnerViewModel = taskQueueViewModel };
+                var isSpecial = task.Entry != null && AddTaskDialogViewModel.SpecialActionNames.Contains(task.Entry);
+                if (previousRows.TryGetValue((task.Name, isSpecial), out var previous) && previous.Count > 0)
+                    item.CopyRuntimeStateFrom(previous.Dequeue());
+                item.IsDefinitionAvailable = isSpecial || !result.MissingNames.Contains(task.Name ?? string.Empty);
+                item.UnavailableReasonKey = item.IsDefinitionAvailable ? null : result.CircuitBroken
+                    ? LangKeys.TaskCleanupPaused
+                    : LangKeys.TaskMissingFromResource;
+                if (isSpecial) task.Description = AddTaskDialogViewModel.GetSpecialTaskDescription(task.Entry!);
+                return item;
             }).ToList();
-    }
-
-    internal static MaaInterface.MaaInterfaceSelectOption CloneResourceOption(MaaInterface.MaaInterfaceSelectOption option)
-    {
-        return new MaaInterface.MaaInterfaceSelectOption
+            UpdateViewModels(drags, tasks, tasksSource);
+            if (result.CircuitBroken)
+                ToastHelper.Warn(LangKeys.TaskConfigurationTitle.ToLocalization(), LangKeys.TaskCleanupPaused.ToLocalization());
+            foreach (var group in result.RemovedNames.GroupBy(name => name))
+                LoggerHelper.Info($"自动移除仍缺失的资源任务：{group.Key}，数量={group.Count()}");
+            return true;
+        }
+        catch (Exception ex)
         {
-            Name = option.Name,
-            Index = option.Index,
-            Data = option.Data != null ? new Dictionary<string, string?>(option.Data) : null,
-            SubOptions = option.SubOptions?.Select(CloneResourceOption).ToList()
-        };
+            taskQueueViewModel.IsTaskConfigurationValid = false;
+            LoggerHelper.Error("任务配置同步失败，未初始化或覆盖原任务队列。", ex);
+            ToastHelper.Warn(LangKeys.TaskConfigurationTitle.ToLocalization(), failureKey.ToLocalization());
+            return false;
+        }
     }
 
-    internal static bool IsInlineResourceOption(MaaInterface.MaaInterfaceSelectOption option) =>
-        !OperatingSystem.IsAndroid()
+    internal static HashSet<string> GetNestedOptionNames(MaaInterface? catalogue, IEnumerable<string> names) =>
+        names.SelectMany(name =>
+            catalogue?.Option?.GetValueOrDefault(name)?.Cases?.SelectMany(item => item.Option ?? []) ?? [])
+            .ToHashSet(StringComparer.Ordinal);
+
+    internal static bool IsInlineResourceOption(DragItemViewModel row, MaaInterface.MaaInterfaceSelectOption option) =>
+        !OperatingSystem.IsAndroid() && row.ResourceItem?.Name == row.OwnerViewModel?.CurrentResource
         && MaaProcessor.Interface?.Option?.TryGetValue(option.Name ?? string.Empty, out var definition) == true
-        && definition.IsInput;
+        && definition.IsInput && definition.Inputs?.All(input => input.EditorType == "text"
+            || input.IsPassword && input.EditorType == "password") == true;
 
     /// <summary>
     /// 获取当前控制器的名称
     /// </summary>
     public string? GetCurrentControllerName()
     {
-        return GetControllerName(taskQueueViewModel.CurrentController, maaInterface);
+        return GetControllerName(taskQueueViewModel.CurrentController, maaInterface, taskQueueViewModel.GetCurrentControllerName());
     }
 
-    public static string? GetControllerName(MaaControllerTypes currentControllerType, MaaInterface? maaInterface)
+    public static string? GetControllerName(MaaControllerTypes currentControllerType, MaaInterface? maaInterface,
+        string? controllerName)
     {
-        var controllerTypeKey = currentControllerType.ToJsonKey();
-
-        // 从 interface 的 controller 配置中查找匹配的控制器
-        var controller = maaInterface?.Controller?.Find(c =>
-            c.Type != null && c.Type.Equals(controllerTypeKey, StringComparison.OrdinalIgnoreCase));
-
-        return controller?.Name;
+        return MaaInterfaceActivationHelper.ResolveControllerName(maaInterface, currentControllerType, controllerName);
     }
 
     /// <summary>
@@ -199,235 +157,86 @@ public class TaskLoader(MaaInterface? maaInterface, TaskQueueViewModel taskQueue
         }).ToList();
     }
 
-    private (List<DragItemViewModel> updateList, List<DragItemViewModel> removeList) SynchronizeTaskItems(
-        ref List<string> currentTasks,
-        IList<DragItemViewModel> drags,
-        List<MaaInterface.MaaInterfaceTask> tasks)
+    /// <summary>
+    /// 准备一个已保存或新建的选项：登记密码字段，并按当前定义把等于默认的值改为跟随默认、把合法旧序号补写为名称。
+    /// 不写入任何默认值，也不预建子选项；没有用户值的项在读取时由 OptionValues 取当前默认。
+    /// </summary>
+    /// <returns>改为跟随默认的已存值个数。</returns>
+    public static int PrepareOption(MaaInterface? @interface, MaaInterface.MaaInterfaceSelectOption option)
     {
-        var currentTaskSet = currentTasks;
-
-        var removeList = new List<DragItemViewModel>();
-        var updateList = new List<DragItemViewModel>();
-
-        var taskDict = tasks
-            .GroupBy(t => (t.Name, t.Entry))
-            .ToDictionary(group => group.Key, group => group.Last());
-
-        var taskByEntry = tasks
-            .Where(t => !string.IsNullOrWhiteSpace(t.Entry))
-            .GroupBy(t => t.Entry!)
-            .ToDictionary(group => group.Key, group => group.Last());
-
-        foreach (var oldItem in drags)
-        {
-            var key = (oldItem.InterfaceItem?.Name, oldItem.InterfaceItem?.Entry);
-
-            if (taskDict.TryGetValue(key, out var exact))
-            {
-                UpdateExistingItem(oldItem, exact);
-                updateList.Add(oldItem);
-                continue;
-            }
-
-            if (!string.IsNullOrWhiteSpace(oldItem.InterfaceItem?.Entry)
-                && taskByEntry.TryGetValue(oldItem.InterfaceItem.Entry!, out var byEntry))
-            {
-                UpdateExistingItem(oldItem, byEntry, true);
-                updateList.Add(oldItem);
-                continue;
-            }
-
-            removeList.Add(oldItem);
-        }
-
-        var existingKeys = new HashSet<string>(
-            updateList.Select(item => $"{item.InterfaceItem?.Name}{NEW_SEPARATOR}{item.InterfaceItem?.Entry}"));
-
-        foreach (var task in tasks)
-        {
-            var historyKey = $"{task.Name}{NEW_SEPARATOR}{task.Entry}";
-            var isNewTask = !currentTaskSet.Contains(historyKey);
-
-            if (!isNewTask)
-            {
-                continue;
-            }
-
-            if (existingKeys.Contains(historyKey))
-            {
-                continue;
-            }
-
-            var newItem = new DragItemViewModel(task) { OwnerViewModel = taskQueueViewModel };
-            if (task.Option != null)
-            {
-                task.Option.ForEach(option => SetDefaultOptionValue(maaInterface, option));
-            }
-            updateList.Add(newItem);
-            existingKeys.Add(historyKey);
-            currentTasks.Add(historyKey);
-        }
-
-        return (updateList, removeList);
+        if (@interface?.Option == null) return 0;
+        option.ProtectInputData(@interface.Option);
+        return OptionValues.Normalize(@interface.Option, option);
     }
 
-
-    private void UpdateExistingItem(DragItemViewModel oldItem, MaaInterface.MaaInterfaceTask newItem, bool updateName = false)
+    private void UpdateViewModels(IList<DragItemViewModel> drags, List<MaaInterface.MaaInterfaceTask> tasks, ObservableCollection<DragItemViewModel> tasksSource)
     {
-        if (oldItem.InterfaceItem == null) return;
-        if (updateName) oldItem.InterfaceItem.Name = newItem.Name;
-        else if (oldItem.InterfaceItem.Name != newItem.Name) return;
-
-        oldItem.InterfaceItem.Entry = newItem.Entry;
-        oldItem.InterfaceItem.Label = newItem.Label;
-        oldItem.InterfaceItem.PipelineOverride = newItem.PipelineOverride;
-        oldItem.InterfaceItem.Description = newItem.Description;
-        oldItem.InterfaceItem.Document = newItem.Document;
-        oldItem.InterfaceItem.Repeatable = newItem.Repeatable;
-        oldItem.InterfaceItem.Resource = newItem.Resource;
-        oldItem.InterfaceItem.Controller = newItem.Controller;
-        oldItem.InterfaceItem.Icon = newItem.Icon;
-
-        // 更新图标
-        oldItem.InterfaceItem.InitializeIcon();
-        oldItem.ResolvedIcon = oldItem.InterfaceItem.ResolvedIcon;
-        oldItem.HasIcon = oldItem.InterfaceItem.HasIcon;
-
-        // 更新显示名称（保留自定义重命名/备注）
-        oldItem.RefreshDisplayName();
-
-        UpdateAdvancedOptions(oldItem, newItem);
-        UpdateOptions(oldItem, newItem);
-
-        // 更新 IsVisible 属性，确保设置图标的可见性正确
-        oldItem.IsVisible = oldItem.InterfaceItem is { Advanced.Count: > 0 }
-            || oldItem.InterfaceItem is { Option.Count: > 0 }
-            || oldItem.InterfaceItem.Repeatable == true
-            || !string.IsNullOrWhiteSpace(oldItem.InterfaceItem.Description)
-            || oldItem.InterfaceItem.Document is { Count: > 0 };
-    }
-
-
-    private void UpdateAdvancedOptions(DragItemViewModel oldItem, MaaInterface.MaaInterfaceTask newItem)
-    {
-        if (newItem.Advanced != null)
+        // 克隆任务对象，避免多实例共享同一个 MaaInterfaceTask 对象
+        var newItems = tasks.Select(t => new DragItemViewModel(t.Clone()) { OwnerViewModel = taskQueueViewModel }).ToList();
+        foreach (var item in newItems)
         {
-            var tempDict = oldItem.InterfaceItem?.Advanced?.ToDictionary(t => t.Name) ?? new Dictionary<string, MaaInterface.MaaInterfaceSelectAdvanced>();
-            var advanceds = JsonConvert.DeserializeObject<List<MaaInterface.MaaInterfaceSelectAdvanced>>(JsonConvert.SerializeObject(newItem.Advanced));
-            oldItem.InterfaceItem!.Advanced = advanceds?.Select(opt =>
+            if (item.InterfaceItem?.Option != null && !drags.Any())
+                item.InterfaceItem.Option.ForEach(option => PrepareOption(maaInterface, option));
+        }
+
+        // 检查当前资源是否有全局选项配置
+        var currentResourceName = taskQueueViewModel.CurrentResource;
+
+        // 创建最终的任务列表
+        var finalItems = new List<DragItemViewModel>();
+
+        // PI v2.8.0 setting：复用现有 option 渲染器生成独立设置分区。
+        foreach (var setting in maaInterface?.Setting ?? [])
+        {
+            var settingItem = CreateSettingItem(setting, drags);
+            if (settingItem != null) finalItems.Add(settingItem);
+        }
+
+        if (maaInterface?.GlobalOption is { Count: > 0 } globalOptions)
+            finalItems.Add(taskQueueViewModel.CreateScopeItem(new()
             {
-                if (tempDict.TryGetValue(opt.Name ?? string.Empty, out var existing)) opt.Data = existing.Data;
-                return opt;
-            }).ToList();
-        }
-        else oldItem.InterfaceItem!.Advanced = null;
-    }
+                Name = "__GlobalOption__", Option = globalOptions
+            }, maaInterface));
 
-    private void UpdateOptions(DragItemViewModel oldItem, MaaInterface.MaaInterfaceTask newItem)
-    {
-        if (newItem.Option != null)
-        {
-            var existingDict = oldItem.InterfaceItem?.Option?.ToDictionary(t => t.Name ?? string.Empty)
-                ?? new Dictionary<string, MaaInterface.MaaInterfaceSelectOption>();
-
-            var newOptions = new List<MaaInterface.MaaInterfaceSelectOption>();
-
-            foreach (var newOpt in newItem.Option)
-            {
-                var optName = newOpt.Name ?? string.Empty;
-
-                if (existingDict.TryGetValue(optName, out var existing))
-                {
-                    // 保留原有对象，只更新必要的属性（如果interface 定义变了需要调整）
-                    // 这样 UI 控件的事件处理器仍然引用同一个对象，用户的修改能正确反映
-                    if ((maaInterface?.Option?.TryGetValue(optName, out var io) ?? false) && io.Cases is { Count: > 0 })
-                    {
-                        // 只有当 Index 超出范围时才调整
-                        if (existing.Index.HasValue && existing.Index.Value >= io.Cases.Count)
-                        {
-                            existing.Index = io.Cases.Count - 1;
-                        }
-                    }
-                    newOptions.Add(existing);
-                }
-                else
-                {
-                    // 新增的选项，创建新对象并设置默认值
-                    var opt = new MaaInterface.MaaInterfaceSelectOption
-                    {
-                        Name = newOpt.Name,
-                        Index = newOpt.Index,
-                        Data = newOpt.Data != null ? new Dictionary<string, string?>(newOpt.Data) : null
-                    };
-                    SetDefaultOptionValue(maaInterface, opt);
-                    newOptions.Add(opt);
-                }
-            }
-
-            oldItem.InterfaceItem!.Option = newOptions;
-        }
-        else oldItem.InterfaceItem!.Option = null;
-    }
-
-    private List<MaaInterface.MaaInterfaceSelectOption> MergeSubOptions(List<MaaInterface.MaaInterfaceSelectOption> existingSubOptions)
-    {
-        return existingSubOptions.Select(subOpt =>
-        {
-            var newSubOpt = new MaaInterface.MaaInterfaceSelectOption
-            {
-                Name = subOpt.Name,
-                Index = subOpt.Index,
-                Data = subOpt.Data?.Count > 0 ? new Dictionary<string, string?>(subOpt.Data) : null
-            };
-            if ((maaInterface?.Option?.TryGetValue(subOpt.Name ?? string.Empty, out var sio) ?? false) && sio.Cases is { Count: > 0 })
-                newSubOpt.Index = Math.Min(subOpt.Index ?? 0, sio.Cases.Count - 1);
-            if (subOpt.SubOptions?.Count > 0) newSubOpt.SubOptions = MergeSubOptions(subOpt.SubOptions);
-            return newSubOpt;
-        }).ToList();
-    }
-
-    public static void SetDefaultOptionValue(MaaInterface? @interface, MaaInterface.MaaInterfaceSelectOption option)
-    {
-        if (!(@interface?.Option?.TryGetValue(option.Name ?? string.Empty, out var io) ?? false)) return;
-        var defaultIndex = io.Cases?.FindIndex(c => c.Name == io.DefaultCase) ?? -1;
-        if (defaultIndex != -1) option.Index = defaultIndex;
-        if (io.IsInput && io.Inputs != null)
-        {
-            option.Data ??= new Dictionary<string, string?>();
-            foreach (var input in io.Inputs)
-                if (!string.IsNullOrEmpty(input.Name) && !option.Data.ContainsKey(input.Name))
-                    option.Data[input.Name] = input.Default ?? string.Empty;
-        }
-
-    }
-
-    private void UpdateViewModels(IList<DragItemViewModel> drags, List<MaaInterface.MaaInterfaceTask> tasks,
-        ObservableCollection<DragItemViewModel> tasksSource, bool reloadResourceOptions)
-    {
-        var newItems = tasks.Select(t => new DragItemViewModel(t) { OwnerViewModel = taskQueueViewModel }).ToList();
-        if (drags.Count == 0)
-        {
-            foreach (var item in newItems)
-                item.InterfaceItem?.Option?.ForEach(option => SetDefaultOptionValue(maaInterface, option));
-        }
+        // An explicitly empty queue stays empty; seeding is owned by the reconciler.
+        finalItems.AddRange(drags.Where(item => !item.IsResourceOptionItem));
 
         // UI 线程更新集合，确保 TaskList 刷新
         DispatcherHelper.RunOnMainThread(() =>
         {
-            if (reloadResourceOptions)
-                taskQueueViewModel.ResetResourceOptions();
-
+            using var publication = taskQueueViewModel.SuppressTaskStateSaving();
             tasksSource.Clear();
             foreach (var item in newItems) tasksSource.Add(item);
 
-            var resourceItem = taskQueueViewModel.TaskItemViewModels.FirstOrDefault(item => item.IsResourceOptionItem);
             taskQueueViewModel.TaskItemViewModels.Clear();
-            if (resourceItem != null)
-                taskQueueViewModel.TaskItemViewModels.Add(resourceItem);
-            foreach (var item in (drags.Count > 0 ? drags : newItems).Where(item => !item.IsResourceOptionItem))
+            foreach (var item in finalItems)
+            {
                 taskQueueViewModel.TaskItemViewModels.Add(item);
+            }
 
-            taskQueueViewModel.UpdateTasksForResource(taskQueueViewModel.CurrentResource);
+            // 根据当前资源更新任务的可见性
+            taskQueueViewModel.UpdateTasksForResource(currentResourceName);
         });
+    }
+
+    private DragItemViewModel? CreateSettingItem(MaaInterface.MaaInterfaceSetting setting, IList<DragItemViewModel>? existingDrags)
+    {
+        if (setting.Option is not { Count: > 0 }) return null;
+        var syntheticName = $"__Setting__{setting.Name}";
+        var existing = existingDrags?.FirstOrDefault(d => d.IsResourceOptionItem && d.ResourceItem?.Name == syntheticName);
+        if (existing != null) return existing;
+
+        var synthetic = new MaaInterface.MaaInterfaceResource
+        {
+            Name = syntheticName,
+            Label = setting.Label ?? setting.Name,
+            Description = setting.Description,
+            Icon = setting.Icon,
+            Option = setting.Option
+        };
+        synthetic.InitializeDisplayName();
+        var item = taskQueueViewModel.CreateScopeItem(synthetic, maaInterface);
+        item.EnableSetting = setting.DefaultExpand ?? true;
+        return item;
     }
 }

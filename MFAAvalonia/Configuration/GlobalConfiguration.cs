@@ -10,11 +10,16 @@ namespace MFAAvalonia.Configuration;
 public static class GlobalConfiguration
 {
     private static readonly object _fileLock = new();
-    private static readonly string _configPath = Path.Combine(
-        AppContext.BaseDirectory,
-        "appsettings.json");
+    private static string ConfigFilePath
+    {
+        get
+        {
+            AppPaths.Initialize();
+            return AppPaths.GlobalConfigPath;
+        }
+    }
 
-    public static string ConfigPath => _configPath;
+    public static string ConfigPath => ConfigFilePath;
     public static bool HasFileAccessError { get; private set; }
     public static string? LastFileAccessErrorMessage { get; private set; }
 
@@ -22,15 +27,16 @@ public static class GlobalConfiguration
     {
         try
         {
-            if (!File.Exists(_configPath))
+            var configPath = ConfigFilePath;
+            if (!File.Exists(configPath))
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(_configPath));
-                File.WriteAllText(_configPath, "{}");
+                Directory.CreateDirectory(Path.GetDirectoryName(configPath));
+                File.WriteAllText(configPath, "{}");
             }
 
             var builder = new ConfigurationBuilder()
-                .SetBasePath(Path.GetDirectoryName(_configPath))
-                .AddJsonFile(_configPath, optional: false, reloadOnChange: false);
+                .SetBasePath(Path.GetDirectoryName(configPath))
+                .AddJsonFile(configPath, optional: false, reloadOnChange: false);
 
             return builder.Build();
         }
@@ -59,17 +65,18 @@ public static class GlobalConfiguration
             try
             {
                 var configDict = new Dictionary<string, string>();
-                if (File.Exists(_configPath))
+                var configPath = ConfigFilePath;
+                if (File.Exists(configPath))
                 {
-                    var json = File.ReadAllText(_configPath);
+                    var json = File.ReadAllText(configPath);
                     configDict = JsonSerializer.Deserialize<Dictionary<string, string>>(json)
                         ?? new Dictionary<string, string>();
                 }
 
                 configDict[key] = value;
 
-                Directory.CreateDirectory(Path.GetDirectoryName(_configPath));
-                File.WriteAllText(_configPath,
+                Directory.CreateDirectory(Path.GetDirectoryName(configPath));
+                File.WriteAllText(configPath,
                     JsonSerializer.Serialize(configDict, new JsonSerializerOptions
                     {
                         WriteIndented = true
@@ -86,33 +93,29 @@ public static class GlobalConfiguration
         }
     }
 
-    public static bool RemoveKey(string key)
+    public static void RemoveValues(IEnumerable<string> keys)
     {
         lock (_fileLock)
         {
             try
             {
-                if (!File.Exists(_configPath))
-                {
-                    return false;
-                }
+                var configPath = ConfigFilePath;
+                if (!File.Exists(configPath)) return;
 
-                var json = File.ReadAllText(_configPath);
+                var json = File.ReadAllText(configPath);
                 var configDict = JsonSerializer.Deserialize<Dictionary<string, string>>(json)
                     ?? new Dictionary<string, string>();
+                var changed = false;
+                foreach (var key in keys)
+                    changed |= configDict.Remove(key);
 
-                if (!configDict.Remove(key))
-                {
-                    return false;
-                }
+                if (!changed) return;
 
-                File.WriteAllText(_configPath,
+                File.WriteAllText(configPath,
                     JsonSerializer.Serialize(configDict, new JsonSerializerOptions
                     {
                         WriteIndented = true
                     }));
-
-                return true;
             }
             catch (IOException ex)
             {
@@ -123,8 +126,6 @@ public static class GlobalConfiguration
                 ReportFileAccessError(ex);
             }
         }
-
-        return false;
     }
 
     public static string GetValue(string key, string defaultValue = "")
@@ -137,7 +138,7 @@ public static class GlobalConfiguration
     {
         HasFileAccessError = true;
         LastFileAccessErrorMessage = ex.Message;
-        LoggerHelper.Error($"全局配置文件访问失败: {_configPath}", ex);
+        LoggerHelper.Error($"全局配置文件访问失败: {ConfigFilePath}", ex);
     }
 
     public static string GetTimer(int i, string defaultValue)
@@ -178,5 +179,66 @@ public static class GlobalConfiguration
     public static void SetTimerSchedule(int i, string value)
     {
         SetValue($"Timer.Timer{i + 1}.Schedule", value);
+    }
+
+    public static string GetTimerAction(int i, string defaultValue)
+    {
+        return GetValue($"Timer.Timer{i + 1}.Action", defaultValue);
+    }
+
+    public static void SetTimerAction(int i, string value)
+    {
+        SetValue($"Timer.Timer{i + 1}.Action", value);
+    }
+
+    public static int GetTimerCount(int defaultValue = 8)
+    {
+        var val = GetValue("Timer.Count", defaultValue.ToString());
+        return int.TryParse(val, out var count) ? count : defaultValue;
+    }
+
+    public static void SetTimerCount(int value)
+    {
+        SetValue("Timer.Count", value.ToString());
+    }
+
+    public static string GetTimerStopConnectedProcess(int i, string defaultValue)
+    {
+        return GetValue($"Timer.Timer{i + 1}.StopConnectedProcess", defaultValue);
+    }
+
+    public static void SetTimerStopConnectedProcess(int i, string value)
+    {
+        SetValue($"Timer.Timer{i + 1}.StopConnectedProcess", value);
+    }
+
+    public static string GetTimerStopMFA(int i, string defaultValue)
+    {
+        return GetValue($"Timer.Timer{i + 1}.StopMFA", defaultValue);
+    }
+
+    public static void SetTimerStopMFA(int i, string value)
+    {
+        SetValue($"Timer.Timer{i + 1}.StopMFA", value);
+    }
+
+    internal static bool TrySetTimerValues(IEnumerable<KeyValuePair<string, string>> values, IEnumerable<string>? remove = null)
+    {
+        lock (_fileLock)
+        {
+            try
+            {
+                var configPath = ConfigFilePath;
+                var settings = DesktopConfigMigration.Read(configPath);
+                foreach (var key in remove ?? []) settings.Remove(key);
+                foreach (var (key, value) in values) settings[key] = value;
+                DesktopConfigMigration.Write(configPath, settings);
+                return true;
+            }
+            catch (IOException ex) { ReportFileAccessError(ex); }
+            catch (UnauthorizedAccessException ex) { ReportFileAccessError(ex); }
+            catch (Newtonsoft.Json.JsonException ex) { ReportFileAccessError(ex); }
+        }
+        return false;
     }
 }

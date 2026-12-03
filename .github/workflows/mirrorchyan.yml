@@ -5,21 +5,19 @@ on:
 
 jobs:
   mirrorchyan:
+    if: ${{ github.repository == 'syoius/MFAAvalonia' }}
     runs-on: macos-latest
     strategy:
       fail-fast: false
       matrix:
-        os: [win, osx, linux]
-        arch: [arm64, x64]
-        exclude:
-          - os: osx
-            arch: x64
+        include:
           - os: win
+            arch: x64
+          - os: osx
             arch: arm64
 
     steps:
       - uses: MirrorChyan/uploading-action@v1
-        if: always()
         with:
           filetype: latest-release
           filename: "MFAAvalonia-*-${{ matrix.os }}-${{ matrix.arch }}.zip"

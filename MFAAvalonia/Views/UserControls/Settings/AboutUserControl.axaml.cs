@@ -8,8 +8,11 @@ using MFAAvalonia.Extensions.MaaFW;
 using MFAAvalonia.Helper;
 using MFAAvalonia.ViewModels.Windows;
 using MFAAvalonia.Views.Windows;
+using Avalonia.VisualTree;
+using MFAAvalonia.Views.Mobile;
 using System;
 using System.IO;
+using System.Linq;
 
 namespace MFAAvalonia.Views.UserControls.Settings;
 
@@ -18,10 +21,9 @@ public partial class AboutUserControl : UserControl
     public AboutUserControl()
     {
         InitializeComponent();
-
+        TutorialCard.IsVisible = !OperatingSystem.IsAndroid();
     }
-#pragma warning disable CS4014 // Because this call is not awaited, execution of the current method continues before the call is completed
-    private void Button_OnClick(object? sender, RoutedEventArgs e)
+    private async void Button_OnClick(object? sender, RoutedEventArgs e)
     {
         var storageProvider = Instances.StorageProvider;
         if (storageProvider == null)
@@ -30,7 +32,7 @@ public partial class AboutUserControl : UserControl
             return;
         }
 
-        FileLogExporter.CompressRecentLogs(storageProvider);
+        await FileLogExporter.CompressRecentLogs(storageProvider);
     }
     
     private void DisplayAnnouncement(object? sender, RoutedEventArgs e)
@@ -48,14 +50,36 @@ public partial class AboutUserControl : UserControl
             return;
         }
 
-        foreach (var processor in MaaProcessor.Processors)
+        var processors = MaaProcessor.Processors.ToList();
+        foreach (var processor in processors)
         {
-            processor.SetTasker();
+            try
+            {
+                processor.SetTasker();
+            }
+            catch (Exception ex)
+            {
+                LoggerHelper.Error($"清理缓存前停止实例 {processor.InstanceId} 的 Tasker 失败: {ex}");
+                ToastHelper.Error(
+                    LangKeys.ClearCacheFailed.ToLocalization(),
+                    LangKeys.ClearCacheStopInstanceFailed.ToLocalizationFormatted(false, processor.InstanceId));
+                return;
+            }
         }
 
-        var baseDirectory = AppContext.BaseDirectory;
+        var remainingTasker = processors.FirstOrDefault(p => p.MaaTasker != null || p.ScreenshotTasker != null);
+        if (remainingTasker != null)
+        {
+            LoggerHelper.Warning($"清理缓存中止：实例 {remainingTasker.InstanceId} 仍存在未释放 Tasker。");
+            ToastHelper.Error(
+                LangKeys.ClearCacheFailed.ToLocalization(),
+                LangKeys.ClearCacheInstanceStillUsingResource.ToLocalizationFormatted(false, remainingTasker.InstanceId));
+            return;
+        }
+
+        var baseDirectory = AppPaths.DataRoot;
         var debugDirectory = Path.Combine(baseDirectory, "debug");
-        var logsDirectory = Path.Combine(baseDirectory, "logs");
+        var logsDirectory = AppPaths.LogsDirectory;
 
         try
         {
@@ -106,6 +130,12 @@ public partial class AboutUserControl : UserControl
         {
             LicenseView.ShowLicense(viewModel.ResourceLicense);
         }
+    }
+
+    private void StartTutorial_Click(object? sender, RoutedEventArgs e)
+    {
+        var rootContent = this.GetVisualAncestors().OfType<RootViewContent>().FirstOrDefault();
+        rootContent?.TryStartTutorial();
     }
 }
 

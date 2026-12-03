@@ -1,7 +1,7 @@
 ﻿using MailKit.Net.Smtp;
 using MailKit.Security;
 using MFAAvalonia.Extensions;
-using MFAAvalonia.ViewModels.UsersControls.Settings;
+using MFAAvalonia.Configuration;
 using MFAAvalonia.Helper;
 using MimeKit;
 using Newtonsoft.Json;
@@ -21,9 +21,16 @@ public static class ExternalNotificationHelper
 {
     #region 总调用入口
 
-    public async static Task ExternalNotificationAsync(string message, CancellationToken cancellationToken = default)
+    public static Task ExternalNotificationAsync(string message, CancellationToken cancellationToken = default) =>
+        ExternalNotificationAsync(ConfigurationManager.ReadProfilePreferences(ConfigurationManager.SelectedDesktopProfile),
+            message, cancellationToken);
+
+    internal static async Task ExternalNotificationAsync(MFAConfiguration preferences, string message,
+        CancellationToken cancellationToken = default)
     {
-        var enabledProviders = ExternalNotificationSettingsUserControlModel.EnabledExternalNotificationProviderList;
+        var enabledProviders = preferences.GetValue(ConfigurationKeys.ExternalNotificationEnabled, string.Empty)
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        string Secret(string key, string fallback = "") => preferences.GetDecrypt(key, fallback);
 
         foreach (var enabledProvider in enabledProviders)
         {
@@ -31,78 +38,78 @@ public static class ExternalNotificationHelper
             {
                 case Key.DingTalkKey:
                     await DingTalk.SendAsync(
-                        Instances.ExternalNotificationSettingsUserControlModel.DingTalkToken,
-                        Instances.ExternalNotificationSettingsUserControlModel.DingTalkSecret, message,
-                        cancellationToken
+                        Secret(ConfigurationKeys.ExternalNotificationDingTalkToken),
+                        Secret(ConfigurationKeys.ExternalNotificationDingTalkSecret), message,
+                        cancellationToken, preferences
                     );
                     break;
                 case Key.EmailKey:
                     await Email.SendAsync(
-                        Instances.ExternalNotificationSettingsUserControlModel.EmailAccount,
-                        Instances.ExternalNotificationSettingsUserControlModel.EmailSecret, message,
+                        Secret(ConfigurationKeys.ExternalNotificationEmailAccount),
+                        Secret(ConfigurationKeys.ExternalNotificationEmailSecret), message,
                         cancellationToken
                     );
                     break;
                 case Key.LarkKey:
-                    await Lark.SendAsync(Instances.ExternalNotificationSettingsUserControlModel.LarkWebhookUrl,
-                        Instances.ExternalNotificationSettingsUserControlModel.LarkId,
-                        Instances.ExternalNotificationSettingsUserControlModel.LarkToken, message,
-                        cancellationToken
+                    await Lark.SendAsync(Secret(ConfigurationKeys.ExternalNotificationLarkWebhookUrl),
+                        Secret(ConfigurationKeys.ExternalNotificationLarkID),
+                        Secret(ConfigurationKeys.ExternalNotificationLarkToken), message,
+                        cancellationToken, preferences
                     );
                     break;
                 case Key.WxPusherKey:
                     await WxPusher.SendAsync(
-                        Instances.ExternalNotificationSettingsUserControlModel.WxPusherToken,
-                        Instances.ExternalNotificationSettingsUserControlModel.WxPusherUid, message,
-                        cancellationToken
+                        Secret(ConfigurationKeys.ExternalNotificationWxPusherToken),
+                        Secret(ConfigurationKeys.ExternalNotificationWxPusherUID), message,
+                        cancellationToken, preferences
                     );
                     break;
                 case Key.TelegramKey:
                     await Telegram.SendAsync(
-                        Instances.ExternalNotificationSettingsUserControlModel.TelegramBotToken,
-                        Instances.ExternalNotificationSettingsUserControlModel.TelegramChatId, message,
-                        cancellationToken
+                        Secret(ConfigurationKeys.ExternalNotificationTelegramBotToken),
+                        Secret(ConfigurationKeys.ExternalNotificationTelegramChatId), message,
+                        cancellationToken, preferences
                     );
                     break;
                 case Key.DiscordKey:
                     await Discord.SendAsync(
-                        Instances.ExternalNotificationSettingsUserControlModel.DiscordChannelId,
-                        Instances.ExternalNotificationSettingsUserControlModel.DiscordBotToken, message,
-                        cancellationToken
+                        Secret(ConfigurationKeys.ExternalNotificationDiscordChannelId),
+                        Secret(ConfigurationKeys.ExternalNotificationDiscordBotToken), message,
+                        cancellationToken, preferences
                     );
                     break;
                 case Key.DiscordWebhookKey:
                     await DiscordWebhook.SendAsync(
-                        Instances.ExternalNotificationSettingsUserControlModel.DiscordWebhookName,
-                        Instances.ExternalNotificationSettingsUserControlModel.DiscordWebhookUrl, message,
-                        cancellationToken
+                        Secret(ConfigurationKeys.ExternalNotificationDiscordWebhookName),
+                        Secret(ConfigurationKeys.ExternalNotificationDiscordWebhookUrl), message,
+                        cancellationToken, preferences
                     );
                     break;
                 case Key.SmtpKey:
-                    await Smtp.SendAsync(Instances.ExternalNotificationSettingsUserControlModel.SmtpServer, Instances.ExternalNotificationSettingsUserControlModel.SmtpPort, Instances.ExternalNotificationSettingsUserControlModel.SmtpUseSsl,
-                        Instances.ExternalNotificationSettingsUserControlModel.SmtpRequireAuthentication, Instances.ExternalNotificationSettingsUserControlModel.SmtpFrom, Instances.ExternalNotificationSettingsUserControlModel.SmtpTo,
-                        Instances.ExternalNotificationSettingsUserControlModel.SmtpUser, Instances.ExternalNotificationSettingsUserControlModel.SmtpPassword, message, cancellationToken);
+                    await Smtp.SendAsync(Secret(ConfigurationKeys.ExternalNotificationSmtpServer), Secret(ConfigurationKeys.ExternalNotificationSmtpPort), preferences.GetValue(ConfigurationKeys.ExternalNotificationSmtpUseSsl, false),
+                        preferences.GetValue(ConfigurationKeys.ExternalNotificationSmtpRequiresAuthentication, false), Secret(ConfigurationKeys.ExternalNotificationSmtpFrom), Secret(ConfigurationKeys.ExternalNotificationSmtpTo),
+                        Secret(ConfigurationKeys.ExternalNotificationSmtpUser), Secret(ConfigurationKeys.ExternalNotificationSmtpPassword), message, cancellationToken);
                     break;
                 case Key.QmsgKey:
-                    await QMsg.SendAsync(Instances.ExternalNotificationSettingsUserControlModel.QmsgServer,
-                        Instances.ExternalNotificationSettingsUserControlModel.QmsgKey,
-                        Instances.ExternalNotificationSettingsUserControlModel.QmsgUser,
-                        Instances.ExternalNotificationSettingsUserControlModel.QmsgBot, message, cancellationToken);
+                    await QMsg.SendAsync(Secret(ConfigurationKeys.ExternalNotificationQmsgServer),
+                        Secret(ConfigurationKeys.ExternalNotificationQmsgKey),
+                        Secret(ConfigurationKeys.ExternalNotificationQmsgUser),
+                        Secret(ConfigurationKeys.ExternalNotificationQmsgBot), message, cancellationToken, preferences);
                     break;
                 case Key.ServerChanKey:
                     await ServerChan.SendAsync(
-                        Instances.ExternalNotificationSettingsUserControlModel.ServerChanSendKey,
+                        Secret(ConfigurationKeys.ExternalNotificationServerChanKey),
                         message,
-                        cancellationToken
+                        cancellationToken, preferences
                     );
                     break;
                 case Key.CustomWebhookKey:
                     await CustomWebhook.SendAsync(
-                        Instances.ExternalNotificationSettingsUserControlModel.CustomWebhookUrl,
-                        Instances.ExternalNotificationSettingsUserControlModel.CustomWebhookContentType,
-                        Instances.ExternalNotificationSettingsUserControlModel.CustomWebhookPayloadTemplate,
+                        Secret(ConfigurationKeys.ExternalNotificationCustomWebhookUrl),
+                        Secret(ConfigurationKeys.ExternalNotificationCustomWebhookContentType, "application/json"),
+                        Secret(ConfigurationKeys.ExternalNotificationCustomWebhookPayloadTemplate, "{\"message\": \"{message}\"}"),
                         message,
-                        cancellationToken
+                        cancellationToken, preferences
                     );
                     break;
             }
@@ -150,7 +157,7 @@ public static class ExternalNotificationHelper
 
     public static class DingTalk
     {
-        public async static Task<bool> SendAsync(string accessToken, string secret, string info, CancellationToken cancellationToken = default)
+        public async static Task<bool> SendAsync(string accessToken, string secret, string info, CancellationToken cancellationToken, MFAConfiguration preferences)
         {
             var timestamp = GetTimestamp();
             var sign = CalculateSignature(timestamp, secret);
@@ -166,7 +173,7 @@ public static class ExternalNotificationHelper
             try
             {
                 var apiUrl = string.IsNullOrWhiteSpace(secret) ? $"https://oapi.dingtalk.com/robot/send?access_token={accessToken}" : $"https://oapi.dingtalk.com/robot/send?access_token={accessToken}&timestamp={timestamp}&sign={sign}";
-                using var client = VersionChecker.CreateHttpClientWithProxy();
+                using var client = VersionChecker.CreateHttpClientWithProxy(preferences);
                 var content = new StringContent(JsonConvert.SerializeObject(message), Encoding.UTF8, "application/json");
                 var response = await client.PostAsync(apiUrl, content, cancellationToken);
 
@@ -297,7 +304,7 @@ public static class ExternalNotificationHelper
 
     public static class Lark
     {
-        public async static Task<bool> SendAsync(string webhookUrl, string appId, string appSecret, string info, CancellationToken cancellationToken = default)
+        public async static Task<bool> SendAsync(string webhookUrl, string appId, string appSecret, string info, CancellationToken cancellationToken, MFAConfiguration preferences)
         {
             var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
             var sign = GenerateSignature(timestamp, appSecret);
@@ -317,7 +324,7 @@ public static class ExternalNotificationHelper
             );
             try
             {
-                using var client = VersionChecker.CreateHttpClientWithProxy();
+                using var client = VersionChecker.CreateHttpClientWithProxy(preferences);
 
                 // 分支1：如果webhookUrl不为空，直接使用该地址发送（通用WebHook）
                 if (!string.IsNullOrWhiteSpace(webhookUrl))
@@ -383,11 +390,11 @@ public static class ExternalNotificationHelper
         // 极简推送API地址
         private const string SimpleApiUrl = "https://wxpusher.zjiecode.com/api/send/message/simple-push";
 
-        public async static Task<bool> SendAsync(string appToken, string uid, string info, CancellationToken cancellationToken = default)
+        public async static Task<bool> SendAsync(string appToken, string uid, string info, CancellationToken cancellationToken, MFAConfiguration preferences)
         {
             try
             {
-                using var client = VersionChecker.CreateHttpClientWithProxy();
+                using var client = VersionChecker.CreateHttpClientWithProxy(preferences);
                 StringContent content;
 
                 if (!string.IsNullOrWhiteSpace(appToken))
@@ -458,14 +465,14 @@ public static class ExternalNotificationHelper
 
     public static class Telegram
     {
-        public async static Task<bool> SendAsync(string botToken, string chatId, string info, CancellationToken cancellationToken = default)
+        public async static Task<bool> SendAsync(string botToken, string chatId, string info, CancellationToken cancellationToken, MFAConfiguration preferences)
         {
             var message = WebUtility.UrlEncode(info);
             var apiUrl = $"https://api.telegram.org/bot{botToken}/sendMessage?chat_id={chatId}&text={message}";
 
             try
             {
-                using var client = VersionChecker.CreateHttpClientWithProxy();
+                using var client = VersionChecker.CreateHttpClientWithProxy(preferences);
                 var response = await client.GetAsync(apiUrl, cancellationToken);
                 return response.IsSuccessStatusCode;
             }
@@ -572,13 +579,13 @@ public static class ExternalNotificationHelper
             string channelId,
             string botToken,
             string info,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken, MFAConfiguration preferences)
         {
             const string apiUrl = "https://discord.com/api/v10/channels/{0}/messages";
 
             try
             {
-                using var client = VersionChecker.CreateHttpClientWithProxy();
+                using var client = VersionChecker.CreateHttpClientWithProxy(preferences);
                 client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bot", botToken);
 
                 var payload = new
@@ -632,11 +639,11 @@ public static class ExternalNotificationHelper
             string webhookName,
             string webhookUrl,
             string info,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken, MFAConfiguration preferences)
         {
             try
             {
-                using var client = VersionChecker.CreateHttpClientWithProxy();
+                using var client = VersionChecker.CreateHttpClientWithProxy(preferences);
 
                 var payload = new
                 {
@@ -747,15 +754,15 @@ public static class ExternalNotificationHelper
             string serverUrl,
             string apiKey,
             string userQq,
-            string botQq = "",
-            string info = "",
-            CancellationToken cancellationToken = default)
+            string botQq,
+            string info,
+            CancellationToken cancellationToken, MFAConfiguration preferences)
         {
             var apiEndpoint = $"{serverUrl}/send/{apiKey}";
 
             try
             {
-                using var client = VersionChecker.CreateHttpClientWithProxy();
+                using var client = VersionChecker.CreateHttpClientWithProxy(preferences);
                 var parameters = new Dictionary<string, string>
                 {
                     ["msg"] = info,
@@ -798,7 +805,7 @@ public static class ExternalNotificationHelper
 
     public static class ServerChan
     {
-        public async static Task<bool> SendAsync(string sendKey, string info, CancellationToken cancellationToken = default)
+        public async static Task<bool> SendAsync(string sendKey, string info, CancellationToken cancellationToken, MFAConfiguration preferences)
         {
             try
             {
@@ -826,7 +833,7 @@ public static class ExternalNotificationHelper
 
                 var postData = $"title={WebUtility.UrlEncode("[MFA] Notification Service")}&desp={WebUtility.UrlEncode(info)}";
 
-                using var client = VersionChecker.CreateHttpClientWithProxy();
+                using var client = VersionChecker.CreateHttpClientWithProxy(preferences);
                 var content = new StringContent(postData, Encoding.UTF8, "application/x-www-form-urlencoded");
                 var response = await client.PostAsync(url, content, cancellationToken);
 
@@ -864,7 +871,7 @@ public static class ExternalNotificationHelper
             string contentType,
             string payloadTemplate,
             string info,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken, MFAConfiguration preferences)
         {
             try
             {
@@ -880,7 +887,7 @@ public static class ExternalNotificationHelper
                     return false;
                 }
 
-                using var client = VersionChecker.CreateHttpClientWithProxy();
+                using var client = VersionChecker.CreateHttpClientWithProxy(preferences);
 
                 // 处理payload模板，将{message}替换为实际消息
                 var payload = string.IsNullOrWhiteSpace(payloadTemplate)

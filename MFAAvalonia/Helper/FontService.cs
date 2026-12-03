@@ -1,4 +1,4 @@
-using Avalonia;
+﻿using Avalonia;
 using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using MFAAvalonia.Configuration;
@@ -91,6 +91,21 @@ public partial class FontService : ObservableObject
         Instance.ApplyFontScale(scale, false);
     }
 
+    internal static void ApplyConfiguredAppearance()
+    {
+        Initialize();
+        var fontName = ConfigurationManager.Current.GetValue(ConfigurationKeys.FontFamily, string.Empty);
+        if (!string.IsNullOrWhiteSpace(fontName))
+            Instance.ApplyFontFamily(fontName, saveToConfig: false);
+        else if (Instance._currentFontFamily is { } original
+                 && Application.Current?.Resources is { } resources
+                 && resources.TryGetValue("DefaultFontFamily", out var font) && ReferenceEquals(font, original))
+        {
+            resources.Remove("DefaultFontFamily");
+            Instance._currentFontFamily = null;
+        }
+    }
+
     /// <summary>
     /// 应用字体缩放
     /// </summary>
@@ -126,7 +141,7 @@ public partial class FontService : ObservableObject
         // 保存到配置
         if (saveToConfig)
         {
-            ConfigurationManager.TrySetActiveConfigValue(ConfigurationKeys.FontScale, scale);
+            ConfigurationManager.Current.SetValue(ConfigurationKeys.FontScale, scale);
         }
     }
 
@@ -254,7 +269,7 @@ public partial class FontService : ObservableObject
     /// 应用字体
     /// </summary>
     /// <param name="fontName">字体名称</param>
-    public void ApplyFontFamily(string fontName)
+    public void ApplyFontFamily(string fontName, bool saveToConfig = true)
     {
         if (string.IsNullOrWhiteSpace(fontName)) return;
 
@@ -275,7 +290,7 @@ public partial class FontService : ObservableObject
             _currentFontFamily = fontFamily;
             
             app.Resources["DefaultFontFamily"] = fontFamily;
-            ConfigurationManager.TrySetActiveConfigValue(ConfigurationKeys.FontFamily, fontName);
+            if (saveToConfig) ConfigurationManager.Current.SetValue(ConfigurationKeys.FontFamily, fontName);
             
             LoggerHelper.Info($"[字体服务]已应用字体: {fontName}");
         }

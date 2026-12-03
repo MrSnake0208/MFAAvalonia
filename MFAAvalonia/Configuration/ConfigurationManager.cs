@@ -17,397 +17,103 @@ namespace MFAAvalonia.Configuration;
 
 public static class ConfigurationManager
 {
-    private static readonly string _configDir = Path.Combine(
-        AppContext.BaseDirectory,
-        "config");
+    private const string DefaultConfigTemplateFileName = "config.template.json";
+    private static Dictionary<string, Dictionary<string, object>> _presetSettings = new(StringComparer.OrdinalIgnoreCase);
+    private static Dictionary<string, object> _templateSettings = new(StringComparer.OrdinalIgnoreCase);
+    public static BackgroundDefaults Background { get; private set; } = BackgroundDefaults.Empty;
+
+    public static bool MigrateBackgroundDefaults()
+    {
+        if (!Current.IsLoadedSuccessfully) return false;
+        var change = Background.CreateMigration(Current.Config);
+        if (change == null) return false;
+        return Current.TryCommitBackground(change);
+    }
+
+    private static (Dictionary<string, object> Values, bool Success) ReadUserConfig(string fileName)
+    {
+        var path = Path.Combine(ConfigDir, fileName + ".json");
+        if (!File.Exists(path))
+            return (new Dictionary<string, object> { [BackgroundDefaults.MigrationKey] = BackgroundDefaults.MigrationVersion }, true);
+        var values = JsonHelper.LoadJson<Dictionary<string, object>?>(path, null);
+        if (values == null) LoggerHelper.Warning($"用户配置未成功解析，禁用背景迁移和写入：{fileName}");
+        return (values ?? new Dictionary<string, object>(), values != null);
+    }
+
+    private static string ConfigDir
+    {
+        get
+        {
+            AppPaths.Initialize();
+            return AppPaths.ConfigDirectory;
+        }
+    }
     public static readonly MFAConfiguration Maa = new("Maa", "maa_option", new Dictionary<string, object>());
     public static MFAConfiguration Current = new("Default", "config", new Dictionary<string, object>());
-    public static InstanceConfiguration CurrentInstance => MaaProcessorManager.Instance?.Current?.InstanceConfiguration ?? new InstanceConfiguration("Default");
+    public static InstanceConfiguration CurrentInstance => MaaProcessorManager.Instance?.Current?.InstanceConfiguration ?? new InstanceConfiguration("default");
+
+    internal static InstanceConfiguration? SelectedDesktopProfile =>
+        !OperatingSystem.IsAndroid() && MaaProcessorManager.IsInstanceCreated
+            ? MaaProcessorManager.Instance.Current?.InstanceConfiguration
+            : null;
+
+    // Runtime consumers that belong to an instance never read the front tab's preferences.
+    internal static MFAConfiguration ReadProfilePreferences(InstanceConfiguration? owner) =>
+        new("Profile preferences", "", Current.GetEffectiveValues(OperatingSystem.IsAndroid() ? null : owner));
+
+    [ThreadStatic] private static bool _applyingProfilePreferences;
+    internal static bool IsApplyingProfilePreferences => _applyingProfilePreferences;
+
+    internal static void ApplyProfilePreferences(Action apply)
+    {
+        var previous = _applyingProfilePreferences;
+        _applyingProfilePreferences = true;
+        try { apply(); }
+        finally { _applyingProfilePreferences = previous; }
+    }
 
     public static AvaloniaList<MFAConfiguration> Configs { get; } = LoadConfigurations();
 
-    public static event Action<string, string>? ConfigurationSwitched;
+    public static event Action<string>? ConfigurationSwitched;
 
+    public static bool IsSwitching { get; private set; }
     private static readonly object _switchLock = new();
-    private static readonly Dictionary<string, string?> _pendingSwitchName = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly HashSet<string> _switchingInstances = new(StringComparer.OrdinalIgnoreCase);
-
-    private static readonly object _instanceConfigLock = new();
-    private static readonly Dictionary<string, string> _instanceConfigMap = new(StringComparer.OrdinalIgnoreCase);
+    private static string? _pendingSwitchName;
 
     public static string ConfigName { get; set; }
-
-    public static string GetCurrentConfiguration()
-    {
-        if (MaaProcessorManager.IsInstanceCreated && MaaProcessorManager.Instance.Current != null)
-        {
-            return GetConfigNameForInstance(MaaProcessorManager.Instance.Current.InstanceId);
-        }
-
-        return ConfigName;
-    }
+    public static string GetCurrentConfiguration() => ConfigName;
 
     public static string GetActualConfiguration()
     {
-        var current = GetCurrentConfiguration();
-        if (current.Equals("Default", StringComparison.OrdinalIgnoreCase))
+        if (ConfigName.Equals("Default", StringComparison.OrdinalIgnoreCase))
             return "config";
-        return $"mfa_{current}";
+        return $"mfa_{GetCurrentConfiguration()}";
     }
 
     public static void Initialize()
     {
-        LoggerHelper.Info("Current Configuration: " + GetCurrentConfiguration());
-    }
-
-    public static MFAConfiguration GetConfigByName(string? name)
-    {
-        var target = string.IsNullOrWhiteSpace(name) ? "Default" : name;
-        var config = Configs.FirstOrDefault(c => c.Name.Equals(target, StringComparison.OrdinalIgnoreCase));
-        return config ?? Current;
-    }
-
-    public static MFAConfiguration GetConfigForInstance(string instanceId)
-    {
-        return GetConfigByName(GetConfigNameForInstance(instanceId));
-    }
-
-    public static InstanceConfiguration GetInstanceConfiguration(string instanceId)
-    {
-        if (MaaProcessorManager.IsInstanceCreated
-            && MaaProcessorManager.Instance.TryGetInstance(instanceId, out var processor))
-        {
-            return processor.InstanceConfiguration;
-        }
-
-        return new InstanceConfiguration(instanceId);
-    }
-
-    public static string GetConfigNameForInstance(string instanceId)
-    {
-        if (string.IsNullOrWhiteSpace(instanceId))
-        {
-            return GetDefaultConfig();
-        }
-
-        lock (_instanceConfigLock)
-        {
-            if (_instanceConfigMap.TryGetValue(instanceId, out var existing))
-            {
-                return existing;
-            }
-        }
-
-        var key = string.Format(ConfigurationKeys.InstanceConfigTemplate, instanceId);
-        var stored = GlobalConfiguration.GetValue(key, GetDefaultConfig());
-        var resolved = Configs.Any(c => c.Name.Equals(stored, StringComparison.OrdinalIgnoreCase))
-            ? stored
-            : GetDefaultConfig();
-
-        SetConfigNameForInstance(instanceId, resolved, persist: true);
-        return resolved;
-    }
-
-    public static void SetConfigNameForInstance(string instanceId, string? name, bool persist = true)
-    {
-        if (string.IsNullOrWhiteSpace(instanceId))
-            return;
-
-        var resolved = string.IsNullOrWhiteSpace(name) ? GetDefaultConfig() : name!;
-        if (!Configs.Any(c => c.Name.Equals(resolved, StringComparison.OrdinalIgnoreCase)))
-        {
-            resolved = GetDefaultConfig();
-        }
-
-        lock (_instanceConfigLock)
-        {
-            _instanceConfigMap[instanceId] = resolved;
-        }
-
-        if (persist)
-        {
-            var key = string.Format(ConfigurationKeys.InstanceConfigTemplate, instanceId);
-            GlobalConfiguration.SetValue(key, resolved);
-        }
-    }
-
-    public static void SetCurrentForInstance(string instanceId)
-    {
-        var configName = GetConfigNameForInstance(instanceId);
-        var config = GetConfigByName(configName);
-        ConfigName = config.Name;
-        Current = config;
-    }
-
-    public static bool IsSwitching
-    {
-        get
-        {
-            if (!MaaProcessorManager.IsInstanceCreated || MaaProcessorManager.Instance.Current == null)
-            {
-                return false;
-            }
-
-            return IsSwitchingForInstance(MaaProcessorManager.Instance.Current.InstanceId);
-        }
-    }
-
-    public static bool IsSwitchingForInstance(string instanceId)
-    {
-        lock (_switchLock)
-        {
-            return _switchingInstances.Contains(instanceId);
-        }
-    }
-
-    public static bool IsConfigInUse(string configName)
-    {
-        if (!MaaProcessorManager.IsInstanceCreated)
-        {
-            return false;
-        }
-
-        return MaaProcessorManager.Instance.Instances
-            .Any(p => string.Equals(GetConfigNameForInstance(p.InstanceId), configName, StringComparison.OrdinalIgnoreCase));
-    }
-
-    public static bool IsConfigLockedForInstance(string instanceId)
-    {
-        var configName = GetConfigNameForInstance(instanceId);
-        return IsConfigLockedForConfigName(configName, instanceId);
-    }
-
-    public static bool IsConfigLockedForConfigName(string configName, string? excludeInstanceId = null)
-    {
-        if (!MaaProcessorManager.IsInstanceCreated)
-        {
-            return false;
-        }
-
-        return MaaProcessor.Processors.Any(p =>
-            p.TaskQueue.Count > 0
-            && !string.Equals(p.InstanceId, excludeInstanceId, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(GetConfigNameForInstance(p.InstanceId), configName, StringComparison.OrdinalIgnoreCase));
-    }
-
-    public static bool TrySetConfigValueForInstance(string instanceId, string key, object? value)
-    {
-        if (ConfigurationKeys.IsInstanceScoped(key))
-        {
-            GetInstanceConfiguration(instanceId).SetValue(key, value);
-            return true;
-        }
-
-        if (IsConfigLockedForInstance(instanceId))
-        {
-            return false;
-        }
-
-        GetConfigForInstance(instanceId).SetValue(key, value);
-        return true;
-    }
-
-    public static bool TrySetActiveConfigValue(string key, object? value)
-    {
-        if (!MaaProcessorManager.IsInstanceCreated || MaaProcessorManager.Instance.Current == null)
-        {
-            return false;
-        }
-
-        return TrySetConfigValueForInstance(MaaProcessorManager.Instance.Current.InstanceId, key, value);
-    }
-
-    public static Dictionary<string, object?> GetInstanceData(string instanceId)
-    {
-        var data = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
-        if (string.IsNullOrWhiteSpace(instanceId))
-        {
-            return data;
-        }
-
-        var config = GetConfigForInstance(instanceId);
-        var prefix = $"Instance.{instanceId}.";
-        var legacyPrefix = $"instance.{instanceId}.";
-
-        foreach (var kvp in config.Config)
-        {
-            if (kvp.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-            {
-                var suffix = kvp.Key.Substring(prefix.Length);
-                if (!data.ContainsKey(suffix))
-                {
-                    data[suffix] = kvp.Value;
-                }
-                continue;
-            }
-
-            if (kvp.Key.StartsWith(legacyPrefix, StringComparison.OrdinalIgnoreCase))
-            {
-                var suffix = kvp.Key.Substring(legacyPrefix.Length);
-                if (!data.ContainsKey(suffix))
-                {
-                    data[suffix] = kvp.Value;
-                }
-            }
-        }
-
-        return data;
-    }
-
-    public static void ApplyInstanceData(string instanceId, IDictionary<string, object?> data, bool clearExisting = true)
-    {
-        if (string.IsNullOrWhiteSpace(instanceId))
-        {
-            return;
-        }
-
-        var config = GetConfigForInstance(instanceId);
-        var prefix = $"Instance.{instanceId}.";
-        var legacyPrefix = $"instance.{instanceId}.";
-
-        if (clearExisting)
-        {
-            var keysToRemove = config.Config.Keys
-                .Where(key => key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
-                              || key.StartsWith(legacyPrefix, StringComparison.OrdinalIgnoreCase))
-                .ToList();
-
-            foreach (var key in keysToRemove)
-            {
-                config.Config.Remove(key);
-            }
-        }
-
-        foreach (var kvp in data)
-        {
-            if (string.IsNullOrWhiteSpace(kvp.Key))
-            {
-                continue;
-            }
-
-            if (kvp.Value == null)
-            {
-                continue;
-            }
-
-            config.Config[$"{prefix}{kvp.Key}"] = kvp.Value;
-        }
-
-        SaveConfigFile(config);
-    }
-
-    public static void RemoveInstanceKeys(string instanceId)
-    {
-        if (string.IsNullOrWhiteSpace(instanceId))
-        {
-            return;
-        }
-
-        var prefix = $"Instance.{instanceId}.";
-        var legacyPrefix = $"instance.{instanceId}.";
-
-        foreach (var config in Configs)
-        {
-            config.RemoveKeysByPrefix(prefix, StringComparison.Ordinal);
-            config.RemoveKeysByPrefix(legacyPrefix, StringComparison.OrdinalIgnoreCase);
-        }
-
-        GlobalConfiguration.RemoveKey(string.Format(ConfigurationKeys.InstanceConfigTemplate, instanceId));
-    }
-
-    public static int CleanupInstanceKeys(IEnumerable<string> validInstanceIds)
-    {
-        var valid = new HashSet<string>(validInstanceIds, StringComparer.OrdinalIgnoreCase);
-        var totalRemoved = 0;
-
-        foreach (var config in Configs)
-        {
-            var keysToRemove = config.Config.Keys
-                .Where(key => TryGetInstanceIdFromKey(key, out var instanceId)
-                              && !valid.Contains(instanceId))
-                .ToList();
-
-            if (keysToRemove.Count == 0)
-            {
-                continue;
-            }
-
-            foreach (var key in keysToRemove)
-            {
-                config.Config.Remove(key);
-            }
-
-            SaveConfigFile(config);
-            totalRemoved += keysToRemove.Count;
-        }
-
-        return totalRemoved;
-    }
-
-    private static bool TryGetInstanceIdFromKey(string key, out string instanceId)
-    {
-        instanceId = string.Empty;
-        if (string.IsNullOrWhiteSpace(key))
-        {
-            return false;
-        }
-
-        string prefix;
-        if (key.StartsWith("Instance.", StringComparison.Ordinal))
-        {
-            prefix = "Instance.";
-        }
-        else if (key.StartsWith("instance.", StringComparison.OrdinalIgnoreCase))
-        {
-            prefix = key.StartsWith("instance.", StringComparison.Ordinal)
-                ? "instance."
-                : "Instance.";
-        }
-        else
-        {
-            return false;
-        }
-
-        var rest = key.Substring(prefix.Length);
-        var dotIndex = rest.IndexOf('.');
-        if (dotIndex <= 0)
-        {
-            return false;
-        }
-
-        instanceId = rest.Substring(0, dotIndex);
-        return !string.IsNullOrWhiteSpace(instanceId);
-    }
-
-    private static void SaveConfigFile(MFAConfiguration config)
-    {
-        JsonHelper.SaveConfig(config.FileName, config.Config,
-            new MaaInterfaceSelectAdvancedConverter(false), new MaaInterfaceSelectOptionConverter(false));
+        LoggerHelper.Info("当前配置：" + GetCurrentConfiguration());
     }
 
     public static void SwitchConfiguration(string? name)
     {
-        if (!MaaProcessorManager.IsInstanceCreated || MaaProcessorManager.Instance.Current == null)
-        {
-            return;
-        }
-
-        SwitchConfigurationForInstance(MaaProcessorManager.Instance.Current.InstanceId, name);
+        _ = SwitchConfigurationAsync(name);
     }
 
-    public static void SwitchConfigurationForInstance(string instanceId, string? name)
+    private static async Task SwitchConfigurationAsync(string? name)
     {
-        _ = SwitchConfigurationForInstanceAsync(instanceId, name);
-    }
-
-    private static async Task SwitchConfigurationForInstanceAsync(string instanceId, string? name)
-    {
-        if (string.IsNullOrWhiteSpace(instanceId) || string.IsNullOrWhiteSpace(name))
+        if (string.IsNullOrWhiteSpace(name))
             return;
 
-        var currentName = GetConfigNameForInstance(instanceId);
-        if (currentName.Equals(name, StringComparison.OrdinalIgnoreCase))
+        if (ConfigName.Equals(name, StringComparison.OrdinalIgnoreCase))
             return;
+
+        LoggerHelper.UserAction(
+            "切换配置",
+            $"from={ConfigName} -> to={name}",
+            source: "UI",
+            operation: "SwitchConfiguration",
+            configName: ConfigName);
 
         if (!Configs.Any(c => c.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
         {
@@ -415,155 +121,81 @@ public static class ConfigurationManager
             return;
         }
 
-        if (!TryBeginSwitch(instanceId, name))
+        lock (_switchLock)
         {
-            return;
+            if (IsSwitching)
+            {
+                _pendingSwitchName = name;
+                return;
+            }
+            IsSwitching = true;
         }
 
-        if (!MaaProcessorManager.IsInstanceCreated
-            || !MaaProcessorManager.Instance.TryGetInstance(instanceId, out var instanceProcessor))
-        {
-            EndSwitch(instanceId);
-            return;
-        }
-
-        var isActiveInstance = MaaProcessorManager.Instance.Current != null
-            && MaaProcessorManager.Instance.Current.InstanceId.Equals(instanceId, StringComparison.OrdinalIgnoreCase);
-
-        if (IsInstanceRunning(instanceId))
+        if (Instances.RootViewModel.IsRunning)
         {
             ToastHelper.Warn(LangKeys.SwitchConfiguration.ToLocalization());
-            ResetConfigSwitchSelection(instanceId, currentName, isActiveInstance);
-            EndSwitch(instanceId);
+            LoggerHelper.Warning($"配置切换被拒绝，因为当前仍有任务正在运行：目标配置={name}");
+            lock (_switchLock)
+            {
+                IsSwitching = false;
+            }
             return;
         }
 
-        if (isActiveInstance)
+        await DispatcherHelper.RunOnMainThreadAsync(() =>
         {
-            await DispatcherHelper.RunOnMainThreadAsync(() =>
-            {
-                Instances.RootViewModel.SetConfigSwitchingState(true);
-                Instances.RootViewModel.SetConfigSwitchProgress(5);
-            });
-        }
-
-        await Task.Run(() => instanceProcessor.SetTasker());
-
+            Instances.RootViewModel.SetConfigSwitchingState(true);
+            Instances.RootViewModel.SetConfigSwitchProgress(5);
+        });
+        await Task.Run(() => MaaProcessorManager.Instance.Current.SetTasker());
         await Task.Delay(60);
 
         try
         {
-            if (isActiveInstance)
-            {
-                DispatcherHelper.PostOnMainThread(() => Instances.RootViewModel.SetConfigSwitchProgress(25));
-            }
+            DispatcherHelper.PostOnMainThread(() => Instances.RootViewModel.SetConfigSwitchProgress(25));
 
             var config = Configs.First(c => c.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
-            var configData = await Task.Run(() => JsonHelper.LoadConfig(config.FileName, new Dictionary<string, object>()));
+            var configData = await Task.Run(() => ReadUserConfig(config.FileName));
 
             await DispatcherHelper.RunOnMainThreadAsync(() =>
             {
-                if (isActiveInstance)
-                {
-                    SetDefaultConfig(name);
-                }
-
-                config.SetConfig(configData);
-                SetConfigNameForInstance(instanceId, name, persist: true);
-
-                if (isActiveInstance)
-                {
-                    SetCurrentForInstance(instanceId);
-                    Instances.RootViewModel.SetConfigSwitchProgress(55);
-                }
+                SetDefaultConfig(name);
+                ConfigName = name;
+                config.SetConfig(configData.Values, configData.Success);
+                Current = config;
+                MigrateBackgroundDefaults();
+                Instances.RootViewModel.SetConfigSwitchProgress(55);
             });
 
-            await DispatcherHelper.RunOnMainThreadAsync(() => ConfigurationSwitched?.Invoke(instanceId, name));
+            await DispatcherHelper.RunOnMainThreadAsync(() => ConfigurationSwitched?.Invoke(name));
+            await Instances.ReloadConfigurationForSwitchAsync();
+            LoggerHelper.Info($"配置切换完成：当前配置={ConfigName}");
 
-            if (isActiveInstance)
-            {
-                await Instances.ReloadConfigurationForSwitchAsync();
-                DispatcherHelper.PostOnMainThread(() => Instances.RootViewModel.SetConfigSwitchProgress(98));
-            }
-            else
-            {
-                var taskVm = instanceProcessor.ViewModel ?? MaaProcessorManager.Instance.GetViewModel(instanceId);
-                taskVm.CurrentConfiguration = name;
-                taskVm.ReloadForConfigSwitch();
-            }
+            DispatcherHelper.PostOnMainThread(() => Instances.RootViewModel.SetConfigSwitchProgress(98));
         }
         finally
         {
-            if (isActiveInstance)
-            {
-                await DispatcherHelper.RunOnMainThreadAsync(() => Instances.RootViewModel.SetConfigSwitchProgress(100));
-                await Task.Delay(120);
-                DispatcherHelper.PostOnMainThread(() => Instances.RootViewModel.SetConfigSwitchingState(false));
-            }
+            await DispatcherHelper.RunOnMainThreadAsync(() => Instances.RootViewModel.SetConfigSwitchProgress(100));
+            await Task.Delay(120);
+            DispatcherHelper.PostOnMainThread(() => Instances.RootViewModel.SetConfigSwitchingState(false));
 
-            EndSwitch(instanceId);
+            lock (_switchLock)
+            {
+                IsSwitching = false;
+            }
         }
 
         string? pending;
         lock (_switchLock)
         {
-            _pendingSwitchName.TryGetValue(instanceId, out pending);
-            _pendingSwitchName.Remove(instanceId);
+            pending = _pendingSwitchName;
+            _pendingSwitchName = null;
         }
 
-        if (!string.IsNullOrWhiteSpace(pending)
-            && !pending.Equals(GetConfigNameForInstance(instanceId), StringComparison.OrdinalIgnoreCase))
+        if (!string.IsNullOrWhiteSpace(pending) && !pending.Equals(ConfigName, StringComparison.OrdinalIgnoreCase))
         {
-            await SwitchConfigurationForInstanceAsync(instanceId, pending);
+            await SwitchConfigurationAsync(pending);
         }
-    }
-
-    private static bool TryBeginSwitch(string instanceId, string? pendingName)
-    {
-        lock (_switchLock)
-        {
-            if (_switchingInstances.Contains(instanceId))
-            {
-                _pendingSwitchName[instanceId] = pendingName;
-                return false;
-            }
-
-            _switchingInstances.Add(instanceId);
-            return true;
-        }
-    }
-
-    private static void EndSwitch(string instanceId)
-    {
-        lock (_switchLock)
-        {
-            _switchingInstances.Remove(instanceId);
-        }
-    }
-
-    private static bool IsInstanceRunning(string instanceId)
-    {
-        if (!MaaProcessorManager.IsInstanceCreated)
-        {
-            return false;
-        }
-
-        return MaaProcessorManager.Instance.TryGetInstance(instanceId, out var processor)
-               && processor.TaskQueue.Count > 0;
-    }
-
-    private static void ResetConfigSwitchSelection(string instanceId, string currentName, bool isActiveInstance)
-    {
-        DispatcherHelper.PostOnMainThread(() =>
-        {
-            if (isActiveInstance && Instances.IsResolved<ViewModels.Pages.SettingsViewModel>())
-            {
-                Instances.SettingsViewModel.RefreshCurrentConfiguration();
-            }
-
-            var taskVm = MaaProcessorManager.Instance.GetViewModel(instanceId);
-            taskVm.CurrentConfiguration = currentName;
-        });
     }
 
     public static void SetDefaultConfig(string? name)
@@ -578,48 +210,172 @@ public static class ConfigurationManager
         return GlobalConfiguration.GetValue(ConfigurationKeys.DefaultConfig, "Default");
     }
 
+    public static Dictionary<string, object> GetPresetSettings(params string?[] presetNames)
+    {
+        var names = presetNames.Where(name => !string.IsNullOrWhiteSpace(name)).ToArray();
+        if (names.Length == 0)
+            return new Dictionary<string, object>();
+
+        try
+        {
+            object? value = _presetSettings.Count > 0
+                ? _presetSettings
+                : Current.Config.TryGetValue("PresetSettings", out var legacyValue) ? legacyValue : null;
+            if (value is null)
+                return new Dictionary<string, object>();
+
+            var presets = value is Newtonsoft.Json.Linq.JObject obj
+                ? obj.ToObject<Dictionary<string, Dictionary<string, object>>>()
+                : JsonConvert.DeserializeObject<Dictionary<string, Dictionary<string, object>>>(
+                    JsonConvert.SerializeObject(value));
+            if (presets == null)
+                return new Dictionary<string, object>();
+
+            foreach (var name in names)
+            {
+                var match = presets.FirstOrDefault(pair => pair.Key.Equals(name, StringComparison.OrdinalIgnoreCase));
+                if (match.Value != null)
+                    return match.Value;
+            }
+
+            return new Dictionary<string, object>();
+        }
+        catch (Exception ex)
+        {
+            LoggerHelper.Warning($"读取 preset 专属配置失败：{string.Join(", ", names)}，已忽略。{ex.Message}");
+            return new Dictionary<string, object>();
+        }
+    }
+
+    public static Dictionary<string, object> GetTemplateSettings()
+        => new(_templateSettings, StringComparer.OrdinalIgnoreCase);
+
+    public static Dictionary<string, object> GetPresetSettings(int presetIndex, params string?[] presetNames)
+    {
+        var names = presetNames.Where(name => !string.IsNullOrWhiteSpace(name)).ToList();
+        names.Add(presetIndex.ToString());
+        names.Add($"preset_{presetIndex}");
+        return GetPresetSettings(names.ToArray());
+    }
+
     private static AvaloniaList<MFAConfiguration> LoadConfigurations()
     {
-        LoggerHelper.Info("Loading Configurations...");
+        LoggerHelper.Info("正在加载配置列表...");
         ConfigName = GetDefaultConfig();
 
         var collection = new AvaloniaList<MFAConfiguration>();
 
-        var defaultConfigPath = Path.Combine(_configDir, "config.json");
-        if (!Directory.Exists(_configDir))
-            Directory.CreateDirectory(_configDir);
+        var configDir = ConfigDir;
+        var defaultConfigPath = Path.Combine(configDir, "config.json");
+        if (!Directory.Exists(configDir))
+            Directory.CreateDirectory(configDir);
+        TryPromoteDefaultConfigTemplate(configDir, defaultConfigPath);
         if (!File.Exists(defaultConfigPath))
-            File.WriteAllText(defaultConfigPath, "{}");
-        if (ConfigName != "Default" && !File.Exists(Path.Combine(_configDir, $"mfa_{ConfigName}.json")))
+        {
+            var initial = new Dictionary<string, object>();
+            if (!Directory.EnumerateFiles(configDir, "mfa_*.json", SearchOption.TopDirectoryOnly).Any())
+                initial[BackgroundDefaults.MigrationKey] = BackgroundDefaults.MigrationVersion;
+            if (!BackgroundConfigurationWriter.TryWrite(defaultConfigPath, initial, false, out var error))
+                throw new IOException($"无法创建初始配置：{error}");
+        }
+        if (ConfigName != "Default" && !File.Exists(Path.Combine(configDir, $"mfa_{ConfigName}.json")))
             ConfigName = "Default";
-        collection.Add(Current.SetConfig(JsonHelper.LoadConfig("config", new Dictionary<string, object>())));
-        foreach (var file in Directory.EnumerateFiles(_configDir, "mfa_*.json"))
+        var defaultData = ReadUserConfig("config");
+        collection.Add(Current.SetConfig(defaultData.Values, defaultData.Success));
+        foreach (var file in DesktopConfigMigration.IsComplete ? Enumerable.Empty<string>() : Directory.EnumerateFiles(configDir, "mfa_*.json"))
         {
             var fileName = Path.GetFileNameWithoutExtension(file);
             if (fileName == "maa_option" || fileName == "config") continue;
             string nameWithoutPrefix = fileName.StartsWith("mfa_")
                 ? fileName.Substring("mfa_".Length)
                 : fileName;
-            var configs = JsonHelper.LoadConfig(fileName, new Dictionary<string, object>());
+            var configs = ReadUserConfig(fileName);
 
-            var config = new MFAConfiguration(nameWithoutPrefix, fileName, configs);
+            var config = new MFAConfiguration(nameWithoutPrefix, fileName, configs.Values)
+            {
+                IsLoadedSuccessfully = configs.Success,
+            };
 
             collection.Add(config);
         }
 
         Maa.SetConfig(JsonHelper.LoadConfig("maa_option", new Dictionary<string, object>()));
 
-        if (AppRuntime.Args.TryGetValue("c", out var param) && !string.IsNullOrEmpty(param))
-        {
-            if (collection.Any(c => c.Name == param))
-                ConfigName = param;
-        }
         Current = collection.FirstOrDefault(c
                 => !string.IsNullOrWhiteSpace(c.Name)
                 && c.Name.Equals(ConfigName, StringComparison.OrdinalIgnoreCase))
             ?? Current;
 
         return collection;
+    }
+
+    private static void TryPromoteDefaultConfigTemplate(string configDir, string defaultConfigPath)
+    {
+        Background = BackgroundDefaults.FromTemplate(new Newtonsoft.Json.Linq.JObject(), AppPaths.DataRoot,
+            message => LoggerHelper.Warning(message));
+        var templatePath = Path.Combine(configDir, DefaultConfigTemplateFileName);
+        if (!File.Exists(templatePath))
+            return;
+
+        var template = JsonHelper.LoadJson<Newtonsoft.Json.Linq.JObject?>(templatePath, null);
+        if (template == null)
+        {
+            LoggerHelper.Warning($"背景模板无效，保留文件并使用内置默认：{DefaultConfigTemplateFileName}");
+            return;
+        }
+        Background = BackgroundDefaults.FromTemplate(template, AppPaths.DataRoot, message => LoggerHelper.Warning(message));
+        LoggerHelper.Info($"已读取持续背景默认：[{string.Join(", ", Background.TemplateKeys)}]");
+
+        // 只有应用实际使用的正式配置文件才会阻止预设接管；同目录下其它
+        // 非 mfa 配置（例如 maa_option.json 或资源附带的 JSON）不应影响首次初始化。
+        var hasExistingConfig = File.Exists(defaultConfigPath)
+            || Directory.EnumerateFiles(configDir, "mfa_*.json", SearchOption.TopDirectoryOnly).Any();
+
+        var instancesDir = Path.Combine(configDir, "instances");
+        if (!hasExistingConfig && Directory.Exists(instancesDir))
+        {
+            hasExistingConfig = Directory.EnumerateFiles(instancesDir, "*.json", SearchOption.AllDirectories).Any();
+        }
+
+        if (hasExistingConfig)
+        {
+            LoggerHelper.Info("检测到已有用户配置，只读取持续背景默认，不重新应用首装种子。");
+            return;
+        }
+
+        try
+        {
+            var templateConfig = template.ToObject<Dictionary<string, object>>() ?? new();
+            templateConfig.TryGetValue("PresetSettings", out var presetSettings);
+            templateConfig.Remove("PresetSettings");
+            foreach (var key in templateConfig.Keys.Where(key => BackgroundDefaults.IsBackgroundKey(key)
+                         || BackgroundDefaults.IsMetadataKey(key)).ToArray())
+                templateConfig.Remove(key);
+            _templateSettings = new Dictionary<string, object>(templateConfig, StringComparer.OrdinalIgnoreCase);
+            templateConfig[BackgroundDefaults.MigrationKey] = BackgroundDefaults.MigrationVersion;
+            if (!BackgroundConfigurationWriter.TryWrite(defaultConfigPath, templateConfig, false, out var error))
+            {
+                _templateSettings.Clear();
+                LoggerHelper.Error($"首装配置保存失败，保留模板：{error}");
+                return;
+            }
+
+            if (presetSettings is not null)
+            {
+                _presetSettings = presetSettings is Newtonsoft.Json.Linq.JObject presetObject
+                    ? presetObject.ToObject<Dictionary<string, Dictionary<string, object>>>()
+                        ?? new(StringComparer.OrdinalIgnoreCase)
+                    : JsonConvert.DeserializeObject<Dictionary<string, Dictionary<string, object>>>(
+                        JsonConvert.SerializeObject(presetSettings))
+                        ?? new(StringComparer.OrdinalIgnoreCase);
+            }
+
+            LoggerHelper.Info($"已写入首装种子并保留背景模板：[{string.Join(", ", _templateSettings.Keys)}]");
+        }
+        catch (Exception ex)
+        {
+            LoggerHelper.Error($"临时预设配置转换失败：{DefaultConfigTemplateFileName}", ex);
+        }
     }
 
     public static void SaveConfiguration(string configName)
@@ -633,9 +389,10 @@ public static class ConfigurationManager
 
     public static MFAConfiguration Add(string name)
     {
-        var configPath = Path.Combine(AppContext.BaseDirectory, "config");
+        var configPath = ConfigDir;
         var newConfigPath = Path.Combine(configPath, $"{name}.json");
-        var newConfig = new MFAConfiguration(name.Equals("config", StringComparison.OrdinalIgnoreCase) ? "Default" : name, name.Equals("config", StringComparison.OrdinalIgnoreCase) ? name : $"mfa_{name}", new Dictionary<string, object>());
+        var newConfig = new MFAConfiguration(name.Equals("config", StringComparison.OrdinalIgnoreCase) ? "Default" : name, name.Equals("config", StringComparison.OrdinalIgnoreCase) ? name : $"mfa_{name}",
+            new Dictionary<string, object> { [BackgroundDefaults.MigrationKey] = BackgroundDefaults.MigrationVersion });
         Configs.Add(newConfig);
         return newConfig;
     }

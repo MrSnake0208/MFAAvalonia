@@ -33,48 +33,23 @@ public static class MFAExtensions
     }
 
     /// <summary>
-    /// 解析 Markdown 内容：支持国际化字符串、文件路径、URL 或直接文本
+    /// 解析 Markdown/HTML 内容：支持国际化字符串、文件路径、URL 或直接文本。
     /// </summary>
-    /// <param name="input">输入内容（可能是 $key、文件路径、URL 或直接文本）</param>
-    /// <param name="projectDir">项目目录（用于解析相对路径）</param>
-    /// <returns>解析后的 Markdown 文本</returns>
-    /// <summary>
-    /// 可获取内容的文本文件扩展名
-    /// </summary>
-    private static readonly string[] TextFileExtensions = [".md", ".markdown", ".txt", ".text"];
+    public static Task<string> ResolveContentAsync(this string? input, string? projectDir = null, bool transform = true)
+        => ResolveContentAsync(input, projectDir, null, transform);
 
-    public async static Task<string> ResolveContentAsync(this string? input, string? projectDir = null, bool transform = true)
+    public async static Task<string> ResolveContentAsync(this string? input, string? projectDir,
+        Action<string>? onMissingFile, bool transform = true)
     {
         if (string.IsNullOrWhiteSpace(input))
             return string.Empty;
         if (string.IsNullOrWhiteSpace(projectDir))
-            projectDir = AppContext.BaseDirectory;
+            projectDir = AppPaths.DataRoot;
         try
         {
-            // 1. 国际化处理（以$开头）
             var content = transform ? LanguageHelper.GetLocalizedString(input) : input;
-            // 2. 判断是否为 URL
-            if (Uri.TryCreate(content, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
-            {
-                // 如果是文本文件 URL，获取内容；否则返回超链接格式
-                var path = uri.AbsolutePath;
-                if (TextFileExtensions.Any(ext => path.EndsWith(ext, StringComparison.OrdinalIgnoreCase)))
-                {
-                    return await content.FetchUrlContentAsync().ConfigureAwait(false);
-                }
-                // 返回 Markdown 超链接格式
-                return $"[{content}]({content})";
-            }
-            // 3. 判断是否为文件路径
-            var filePath = MaaInterface.ReplacePlaceholder(content, projectDir, true);
-            if (!string.IsNullOrEmpty(filePath) && File.Exists(filePath))
-            {
-                // 使用 ConfigureAwait(false) 避免在 UI 线程上使用 .Result 时死锁
-                return await File.ReadAllTextAsync(filePath).ConfigureAwait(false);
-            }
-
-            // 4. 直接返回文本（可能是 Markdown）
-            return content;
+            return await ContentResolver.ResolveAsync(content, projectDir,
+                url => url.FetchUrlContentAsync(), onMissingFile).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -82,7 +57,6 @@ public static class MFAExtensions
             return string.Empty;
         }
     }
-
 
     public static MaaToken ToMaaToken(
         this Dictionary<string, JToken>? taskModels)
@@ -380,7 +354,7 @@ public static class MFAExtensions
             if (useCancel) cts.Cancel();
             cts.Dispose();
         }
-        catch (Exception e) { LoggerHelper.Error(e); }
+        catch (Exception e) { LoggerHelper.Error($"释放取消令牌源失败：原因={e.Message}", e); }
     }
 
     /// <summary>
@@ -485,19 +459,17 @@ public static class MFAExtensions
     // }
     public static Bitmap DrawRectangle(this Bitmap sourceBitmap, MaaRectBuffer rect, IBrush color, double thickness = 1.5)
     {
+        return sourceBitmap.DrawRectangle(new Rect(rect.X, rect.Y, rect.Width, rect.Height), color, thickness);
+    }
+
+    public static Bitmap DrawRectangle(this Bitmap sourceBitmap, Rect rect, IBrush color, double thickness = 1.5)
+    {
         if (sourceBitmap == null)
             throw new ArgumentNullException(nameof(sourceBitmap));
 
-        // 提前获取需要的值，避免在异步操作中访问可能已释放的对象
         var bitmapSize = sourceBitmap.Size;
         var pixelSize = sourceBitmap.PixelSize;
         var dpi = sourceBitmap.Dpi;
-
-        // 提前获取矩形的值，因为 MaaRectBuffer 可能会被释放
-        var rectX = rect.X;
-        var rectY = rect.Y;
-        var rectWidth = rect.Width;
-        var rectHeight = rect.Height;
 
         var renderBitmap = new RenderTargetBitmap(pixelSize, dpi);
 
@@ -517,7 +489,7 @@ public static class MFAExtensions
             };
 
             // 3. 绘制矩形边框
-            context.DrawRectangle(pen, new Rect(rectX, rectY, rectWidth, rectHeight));
+            context.DrawRectangle(pen, rect);
         }
         catch (Exception ex)
         {
@@ -598,11 +570,11 @@ public static class MFAExtensions
             {
                 using var httpClient = VersionChecker.CreateHttpClientWithProxy();
                 httpClient.Timeout = TimeSpan.FromSeconds(10);
-                return await httpClient.GetStringAsync(url);
+                return await httpClient.GetStringAsync(url).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
-                LoggerHelper.Warning($"获取 URL 内容失败: {url}, 错误: {ex.Message}");
+                LoggerHelper.Warning($"获取 URL 内容失败：链接={url}，原因={ex.Message}");
                 return string.Empty;
             }
         }

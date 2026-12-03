@@ -9,6 +9,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using ProtectedData = CrossPlatformProtectedData.ProtectedData;
 
 
@@ -16,6 +17,18 @@ namespace MFAAvalonia.Helper;
 
 public static class SimpleEncryptionHelper
 {
+    private static int _protectionInitializationFailed;
+
+    // The package can abort on Android. After a CLR type initialization failure it cannot retry in this process.
+    private static bool CanUseProtectedData => !OperatingSystem.IsAndroid()
+        && Volatile.Read(ref _protectionInitializationFailed) == 0;
+
+    private static void ReportProtectionInitializationFailure(TypeInitializationException error)
+    {
+        if (Interlocked.Exchange(ref _protectionInitializationFailed, 1) == 0)
+            LoggerHelper.Warn($"跨平台密钥保护初始化失败（{error.InnerException?.GetType().Name ?? error.GetType().Name}），本次运行使用原有的同机 AES 加密。");
+    }
+
 #pragma warning disable CA1416
     public static string Generate()
     {
@@ -139,7 +152,7 @@ public static class SimpleEncryptionHelper
         }
         catch (Exception e)
         {
-            LoggerHelper.Error(e);
+            LoggerHelper.Error($"获取设备唯一标识失败：原因={e.Message}", e);
             return string.Empty;
         }
         return string.Empty;
@@ -156,19 +169,25 @@ public static class SimpleEncryptionHelper
         if (string.IsNullOrWhiteSpace(plainText))
             return string.Empty;
 
-        try
+        if (CanUseProtectedData)
         {
-            var data = Encoding.UTF8.GetBytes(plainText);
-            var wEncryptedData = ProtectedData.Protect(data, null, DataProtectionScope.CurrentUser);
-            return Convert.ToBase64String(wEncryptedData);
+            try
+            {
+                var data = Encoding.UTF8.GetBytes(plainText);
+                var encrypted = ProtectedData.Protect(data, null, DataProtectionScope.CurrentUser);
+                return Convert.ToBase64String(encrypted);
+            }
+            catch (TypeInitializationException error) when (error.TypeName == typeof(ProtectedData).FullName)
+            {
+                ReportProtectionInitializationFailure(error);
+            }
+            catch (Exception e)
+            {
+                LoggerHelper.Warn("跨平台数据加密失败: " + e.Message);
+            }
         }
-        catch (Exception e)
-        {
-            LoggerHelper.Warn("跨平台数据加密失败: " + e.Message);
-            var key = GetDeviceKeys(Generate());
-            var encryptedData = EncryptProvider.AESEncrypt(plainText, key);
-            return encryptedData;
-        }
+
+        return EncryptProvider.AESEncrypt(plainText, GetDeviceKeys(Generate()));
     }
 
     // 解密（仅当前设备可用）
@@ -178,18 +197,25 @@ public static class SimpleEncryptionHelper
             return string.Empty;
         string result;
 
-        try
+        if (CanUseProtectedData)
         {
-            var data = Convert.FromBase64String(encryptedBase64);
-            var decryptedData = ProtectedData.Unprotect(data, null, DataProtectionScope.CurrentUser);
-            result = Encoding.UTF8.GetString(decryptedData);
-            if (string.IsNullOrWhiteSpace(result))
-                throw new Exception("result is null");
-            return result;
-        }
-        catch (Exception e)
-        {
-            LoggerHelper.Warn("跨平台数据解密失败: " + e.Message);
+            try
+            {
+                var data = Convert.FromBase64String(encryptedBase64);
+                var decryptedData = ProtectedData.Unprotect(data, null, DataProtectionScope.CurrentUser);
+                result = Encoding.UTF8.GetString(decryptedData);
+                if (string.IsNullOrWhiteSpace(result))
+                    throw new Exception("result is null");
+                return result;
+            }
+            catch (TypeInitializationException error) when (error.TypeName == typeof(ProtectedData).FullName)
+            {
+                ReportProtectionInitializationFailure(error);
+            }
+            catch (Exception e)
+            {
+                LoggerHelper.Warn("跨平台数据解密失败: " + e.Message);
+            }
         }
 
 

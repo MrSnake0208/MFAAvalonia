@@ -81,10 +81,10 @@
         <value>连接失败后尝试重启 ADB Server</value>
     </data>
     <data name="AnimatedBackgroundDescription" xml:space="preserve">
-        <value>启用/禁用背景动画，动画由当前活动效果驱动。</value>
+        <value>让支持动画的内置底纹随时间变化；不会播放选中的图片。</value>
     </data>
     <data name="AnimatedBackgroundTitle" xml:space="preserve">
-        <value>动态背景动画</value>
+        <value>内置背景动画</value>
     </data>
     <data name="Announcement" xml:space="preserve">
         <value>公告</value>
@@ -119,20 +119,20 @@
     <data name="AutoStartOption" xml:space="preserve">
         <value>启动时</value>
     </data>
-    <data name="AutoStartUnavailableInMultiInstance" xml:space="preserve">
-        <value>自启动任务在多开模式下不可用</value>
-    </data>
     <data name="BackgroundStyleDescription" xml:space="preserve">
-        <value>从内置背景样式中选择。</value>
+        <value>选择客户端绘制的渐变或气泡底纹，不改变选中图片的构图。</value>
     </data>
     <data name="BackgroundStyleTitle" xml:space="preserve">
-        <value>背景样式</value>
+        <value>内置背景样式</value>
     </data>
     <data name="BackgroundTransitionsDescription" xml:space="preserve">
         <value>启用/禁用背景过渡效果，切换效果时会有渐变过渡。</value>
     </data>
     <data name="BackgroundTransitionsTitle" xml:space="preserve">
         <value>背景过渡效果</value>
+    </data>
+    <data name="Back" xml:space="preserve">
+        <value>返回</value>
     </data>
     <data name="BaseTheme" xml:space="preserve">
         <value>基本主题</value>
@@ -158,11 +158,17 @@
     <data name="CannotStart" xml:space="preserve">
         <value>无法启动任务</value>
     </data>
+    <data name="TaskStartValidationFailure" xml:space="preserve">
+        <value>无法启动任务“{0}”:请查看任务配置：{1}</value>
+    </data>
     <data name="CaptureModeOption" xml:space="preserve">
         <value>捕获方式</value>
     </data>
     <data name="CheckMFA" xml:space="preserve">
         <value>检查软件</value>
+    </data>
+    <data name="CheckUpdate" xml:space="preserve">
+        <value>检查更新</value>
     </data>
     <data name="CheckResource" xml:space="preserve">
         <value>检查资源</value>
@@ -181,6 +187,15 @@
     </data>
     <data name="CloseMFA" xml:space="preserve">
         <value>关闭MaaYuan</value>
+    </data>
+    <data name="CloseTargetProgram" xml:space="preserve">
+        <value>关闭目标程序</value>
+    </data>
+    <data name="CloseTargetProgramAndMFA" xml:space="preserve">
+        <value>关闭目标程序和本程序</value>
+    </data>
+    <data name="CloseTargetProgramAndRestartMFA" xml:space="preserve">
+        <value>重启本程序并关闭目标程序</value>
     </data>
     <data name="ColorPickerTitle" xml:space="preserve">
         <value>取色器</value>
@@ -224,8 +239,11 @@
     <data name="ConnectingEmulatorOrWindow" xml:space="preserve">
         <value>连接{0}时发生错误！</value>
     </data>
-    <data name="ConnectingTo" xml:space="preserve">
+  <data name="ConnectingTo" xml:space="preserve">
         <value>正在连接至{0}......</value>
+    </data>
+    <data name="ConnectingInProgress" xml:space="preserve">
+        <value>正在连接中，请稍候...</value>
     </data>
     <data name="Connection" xml:space="preserve">
         <value>连接</value>
@@ -238,6 +256,9 @@
     </data>
     <data name="CopiedToClipboard" xml:space="preserve">
         <value>已复制到剪切板</value>
+    </data>
+    <data name="CopySuccess" xml:space="preserve">
+        <value>复制成功</value>
     </data>
     <data name="Copy" xml:space="preserve">
         <value>复制</value>
@@ -430,10 +451,10 @@
         <value>Webhook 名称</value>
     </data>
     <data name="ExternalNotificationEmailAccount" xml:space="preserve">
-        <value>邮箱 账户</value>
+        <value>邮箱地址</value>
     </data>
     <data name="ExternalNotificationEmailSecret" xml:space="preserve">
-        <value>邮箱 Secret</value>
+        <value>SMTP 授权码 / 应用密码</value>
     </data>
     <data name="ExternalNotificationEnabled" xml:space="preserve">
         <value>启用的通知配置</value>
@@ -523,10 +544,10 @@
         <value>强制定时启动</value>
     </data>
     <data name="ForceScheduledStartTip" xml:space="preserve">
-        <value>停止当前任务，重启模拟器并开始新任务</value>
+        <value>停止当前任务，并在停止完成后开始新任务</value>
     </data>
     <data name="GameResourceUpdated" xml:space="preserve">
-        <value>资源已更新，请重启软件。</value>
+        <value>游戏资源已更新，请重启软件。</value>
     </data>
     <data name="General" xml:space="preserve">
         <value>通用模式</value>
@@ -545,6 +566,9 @@
     </data>
     <data name="GlobalConfigTip" xml:space="preserve">
         <value>此选项页为全局配置</value>
+    </data>
+    <data name="InstanceConfigTip" xml:space="preserve">
+        <value>此选项页为实例配置，当前实例：</value>
     </data>
     <data name="GpuOptionAuto" xml:space="preserve">
         <value>自动</value>
@@ -573,8 +597,20 @@
     <data name="HotKeyOccupiedWarning" xml:space="preserve">
         <value>⚠️ 该热键已被占用</value>
     </data>
+    <data name="HotKeyOccupiedBy" xml:space="preserve">
+        <value>⚠️ 该热键已被 {0} 占用</value>
+    </data>
     <data name="HotKeyPressing" xml:space="preserve">
-        <value>按下任意组合键...</value>
+        <value>按下任意键...</value>
+    </data>
+    <data name="UnknownItem" xml:space="preserve">
+        <value>未知项</value>
+    </data>
+    <data name="GlobalConfigFileAccessError" xml:space="preserve">
+        <value>全局配置文件无法访问：{0}\n占用/错误详情：{1}</value>
+    </data>
+    <data name="GlobalConfigFileReasonUnknown" xml:space="preserve">
+        <value>未知原因</value>
     </data>
     <data name="HotKeySettings" xml:space="preserve">
         <value>热键设置</value>
@@ -708,6 +744,9 @@
     <data name="NoEmulatorFound" xml:space="preserve">
         <value>未找到模拟器！</value>
     </data>
+    <data name="NoEmulatorFoundPlaceholder" xml:space="preserve">
+        <value>未找到模拟器</value>
+    </data>
     <data name="None" xml:space="preserve">
         <value>无</value>
     </data>
@@ -716,6 +755,9 @@
     </data>
     <data name="NoWindowFound" xml:space="preserve">
         <value>未找到窗口!</value>
+    </data>
+    <data name="NoWindowFoundPlaceholder" xml:space="preserve">
+        <value>未找到窗口</value>
     </data>
     <data name="Nox" xml:space="preserve">
         <value>夜神模拟器</value>
@@ -729,6 +771,12 @@
     <data name="OperateController" xml:space="preserve">
         <value>选择要操作的控制器</value>
     </data>
+    <data name="PleaseSelectEmulator" xml:space="preserve">
+        <value>请选择模拟器</value>
+    </data>
+    <data name="PleaseSelectWindow" xml:space="preserve">
+        <value>请选择窗口</value>
+    </data>
     <data name="Paste" xml:space="preserve">
         <value>粘贴</value>
     </data>
@@ -740,6 +788,9 @@
     </data>
     <data name="PerformanceSettings" xml:space="preserve">
         <value>性能设置</value>
+    </data>
+    <data name="PerformanceBenchmark" xml:space="preserve">
+        <value>性能基准</value>
     </data>
     <data name="PipelineLoadError" xml:space="preserve">
         <value>载入Pipeline文件时出现错误: {0}</value>
@@ -795,6 +846,12 @@
     <data name="ResourceName" xml:space="preserve">
         <value>资源名称</value>
     </data>
+    <data name="GlobalOption" xml:space="preserve">
+        <value>全局任务配置</value>
+    </data>
+    <data name="ControllerPresetConfig" xml:space="preserve">
+        <value>控制器预设配置</value>
+    </data>
     <data name="ResourceOption" xml:space="preserve">
         <value>资源类型</value>
     </data>
@@ -824,6 +881,9 @@
     </data>
     <data name="AutoDetectOnConnectionFailed" xml:space="preserve">
         <value>连接失败时自动重新搜寻可用设备</value>
+    </data>
+    <data name="AutoConnectAfterRefresh" xml:space="preserve">
+        <value>刷新设备列表后自动连接</value>
     </data>
     <data name="RunningSettings" xml:space="preserve">
         <value>运行设置</value>
@@ -885,6 +945,9 @@
     <data name="ShutDown" xml:space="preserve">
         <value>关机</value>
     </data>
+    <data name="ShutDownOnce" xml:space="preserve">
+        <value>关机（仅一次）</value>
+    </data>
     <data name="SliderControlTitle" xml:space="preserve">
         <value>滑动获取器</value>
     </data>
@@ -938,6 +1001,9 @@
     </data>
     <data name="TabWin32" xml:space="preserve">
         <value>桌面应用</value>
+    </data>
+    <data name="TabMacOS" xml:space="preserve">
+        <value>macOS</value>
     </data>
     <data name="TabPlayCover" xml:space="preserve">
         <value>PlayCover</value>
@@ -996,11 +1062,14 @@
     <data name="Timer" xml:space="preserve">
         <value>定时</value>
     </data>
+    <data name="TimerAction" xml:space="preserve">
+        <value>操作类型</value>
+    </data>
     <data name="TimerCustomConfig" xml:space="preserve">
         <value>自定义配置选择</value>
     </data>
     <data name="TimerCustomConfigTip" xml:space="preserve">
-        <value>将提前两分钟停止当前实例任务并切换配置</value>
+        <value>开启后，定时任务将按各自选择的配置执行，而不是使用当前激活的配置</value>
     </data>
     <data name="Tip" xml:space="preserve">
         <value>提示</value>
@@ -1045,10 +1114,19 @@
         <value>使用 GPU 加速推理</value>
     </data>
     <data name="WaitSoftware" xml:space="preserve">
-        <value>等待模拟器启动时间(秒)</value>
+        <value>启动后连接尝试时长(秒)</value>
+    </data>
+    <data name="WaitSoftwareDescription" xml:space="preserve">
+        <value>启动软件后，会在该时长内持续尝试连接；连接成功后再等待 5 秒并自动开始任务。</value>
     </data>
     <data name="WaitSoftwareTime" xml:space="preserve">
         <value>等待{0}启动时间(秒): {1}(s)</value>
+    </data>
+    <data name="StartupConnectRetrying" xml:space="preserve">
+        <value>正在尝试连接{0}，剩余 {1} 秒</value>
+    </data>
+    <data name="StartupConnectSucceededDelay" xml:space="preserve">
+        <value>已连接到{0}，5 秒后开始任务</value>
     </data>
     <data name="Warning_CannotConnect" xml:space="preserve">
         <value>无法连接至{0}</value>
@@ -1113,6 +1191,15 @@
     <data name="ConfigurePrimaryAccent" xml:space="preserve">
         <value>配置主色调与强调色组合，并应用至应用程序</value>
     </data>
+    <data name="CustomThemeName" xml:space="preserve">
+        <value>主题名称</value>
+    </data>
+    <data name="CustomThemePrimaryColor" xml:space="preserve">
+        <value>主色调</value>
+    </data>
+    <data name="CustomThemeAccentColor" xml:space="preserve">
+        <value>强调色</value>
+    </data>
     <data name="ColorThemeAlreadyExists" xml:space="preserve">
         <value>该颜色主题已存在</value>
     </data>
@@ -1146,6 +1233,12 @@
     <data name="AgentStartFailed" xml:space="preserve">
             <value>Agent启动失败</value>
         </data>
+    <data name="AgentTcpMode" xml:space="preserve">
+            <value>通信兼容模式</value>
+        </data>
+    <data name="AgentTcpModeDescription" xml:space="preserve">
+            <value>若启动任务后软件立即闪退，可尝试开启。仅限此情况使用，否则会影响运行效率</value>
+        </data>
     <data name="AgentExecutableNotFound" xml:space="preserve">
         <value>Agent 可执行文件不存在: {0}</value>
     </data>
@@ -1169,6 +1262,9 @@
     </data>
     <data name="TaskFailed" xml:space="preserve">
         <value>任务运行失败！</value>
+    </data>
+    <data name="TaskFailedWithName" xml:space="preserve">
+        <value>任务失败：{0}</value>
     </data>
     <data name="ExternalNotificationCustomNotificationContentFailure" xml:space="preserve">
         <value>自定义失败通知内容</value>
@@ -1209,29 +1305,47 @@
     <data name="ExportLog" xml:space="preserve">
         <value>导出日志</value>
     </data>
-    <data name="ExportInstanceProfile" xml:space="preserve">
-        <value>导出实例配置</value>
+    <data name="ExportLogDialogTitle" xml:space="preserve">
+        <value>导出日志包</value>
     </data>
-    <data name="DuplicateInstance" xml:space="preserve">
-        <value>复制实例</value>
+    <data name="ExportLogDialogDescription" xml:space="preserve">
+        <value>选择要包含的日志文件和图片目录。图片项可按时间范围筛选。</value>
     </data>
-    <data name="ImportInstanceProfile" xml:space="preserve">
-        <value>导入实例配置</value>
+    <data name="ExportLogDialogLogsSection" xml:space="preserve">
+        <value>日志</value>
     </data>
-    <data name="ImportInstanceProfileConfirm" xml:space="preserve">
-        <value>实例正在运行，是否停止后导入？</value>
+    <data name="ExportLogDialogImagesSection" xml:space="preserve">
+        <value>图片</value>
     </data>
-    <data name="InstanceActions" xml:space="preserve">
-        <value>实例操作</value>
+    <data name="ExportLogDialogImagesDescription" xml:space="preserve">
+        <value>图片默认时间范围为“全部”，你可以分别调整每一类图片的筛选范围。</value>
     </data>
-    <data name="InstanceProfileCopied" xml:space="preserve">
-        <value>实例已复制</value>
+    <data name="ExportLogDialogOtherImages" xml:space="preserve">
+        <value>其他图片</value>
     </data>
-    <data name="InstanceProfileExported" xml:space="preserve">
-        <value>实例配置已导出</value>
+    <data name="ExportLogDialogStart" xml:space="preserve">
+        <value>开始导出</value>
     </data>
-    <data name="InstanceProfileImported" xml:space="preserve">
-        <value>实例配置已导入</value>
+    <data name="ExportLogTimeRangeLast24Hours" xml:space="preserve">
+        <value>最近 24 小时</value>
+    </data>
+    <data name="ExportLogTimeRangeLast3Days" xml:space="preserve">
+        <value>最近 3 天</value>
+    </data>
+    <data name="ExportLogTimeRangeLast7Days" xml:space="preserve">
+        <value>最近 7 天</value>
+    </data>
+    <data name="ExportLogInProgress" xml:space="preserve">
+        <value>正在导出日志，请稍候...</value>
+    </data>
+    <data name="ExportLogNoEligibleFiles" xml:space="preserve">
+        <value>未找到符合条件的日志文件或图片。</value>
+    </data>
+    <data name="ExportLogSuccess" xml:space="preserve">
+        <value>日志导出成功</value>
+    </data>
+    <data name="ExportLogFailed" xml:space="preserve">
+        <value>日志导出失败</value>
     </data>
     <data name="ClearCache" xml:space="preserve">
         <value>清理缓存</value>
@@ -1241,6 +1355,12 @@
     </data>
     <data name="ClearCacheFailed" xml:space="preserve">
         <value>清理缓存失败</value>
+    </data>
+    <data name="ClearCacheStopInstanceFailed" xml:space="preserve">
+        <value>停止实例 {0} 失败</value>
+    </data>
+    <data name="ClearCacheInstanceStillUsingResource" xml:space="preserve">
+        <value>实例 {0} 仍在占用资源</value>
     </data>
     <data name="Warning" xml:space="preserve">
         <value>警告</value>
@@ -1284,6 +1404,9 @@
     <data name="ScreenshotEmpty" xml:space="preserve">
         <value>当前截图为空! 请点击【截图测试】获取截图
 </value>
+    </data>
+    <data name="ScreenshotPlaceholder" xml:space="preserve">
+        <value>暂无截图</value>
     </data>
     <data name="SaveScreenshot" xml:space="preserve">
         <value>保存截图</value>
@@ -1402,20 +1525,77 @@
     <data name="Reset" xml:space="preserve">
         <value>重置</value>
     </data>
+    <data name="RestoreDefaultBackground" xml:space="preserve">
+        <value>恢复默认背景</value>
+    </data>
     <data name="BackgroundImageTitle" xml:space="preserve">
             <value>背景图片</value>
     </data>
     <data name="BackgroundImageDescription" xml:space="preserve">
-            <value>选择一张图片作为窗口背景，将覆盖在默认背景效果之上。</value>
+            <value>选择背景图片。默认仅显示在内容区域。</value>
+    </data>
+    <data name="BackgroundImageExtendToTitleBarTitle" xml:space="preserve">
+            <value>背景延伸到标题栏</value>
+    </data>
+    <data name="BackgroundImageExtendToTitleBarDescription" xml:space="preserve">
+            <value>开启后图片覆盖整个窗口；关闭时仅显示在内容区。默认关闭，修改会自动保存。</value>
     </data>
     <data name="SelectBackgroundImage" xml:space="preserve">
             <value>选择背景图片</value>
     </data>
     <data name="BackgroundImageOpacityTitle" xml:space="preserve">
-            <value>背景图片不透明度</value>
+            <value>背景图片亮度</value>
     </data>
     <data name="BackgroundImageOpacityDescription" xml:space="preserve">
-            <value>调整背景图片的不透明度，值越小图片越透明。</value>    
+            <value>调整图片亮度，值越小越暗；不随界面主题改变。</value>
+    </data>
+    <data name="BackgroundImagePlacementTitle" xml:space="preserve">
+        <value>原画靠边方向</value>
+    </data>
+    <data name="BackgroundImagePlacementDescription" xml:space="preserve">
+        <value>完整原画靠边显示，其他区域用同图虚化补满。</value>
+    </data>
+    <data name="BackgroundImagePlacementDisabledDescription" xml:space="preserve">
+        <value>仅适用于“单边融景”，切换后可调整方向。</value>
+    </data>
+    <data name="BackgroundImageLeft" xml:space="preserve">
+        <value>左侧</value>
+    </data>
+    <data name="BackgroundImageRight" xml:space="preserve">
+        <value>右侧</value>
+    </data>
+    <data name="BackgroundImageTop" xml:space="preserve">
+        <value>上方</value>
+    </data>
+    <data name="BackgroundImageBottom" xml:space="preserve">
+        <value>下方</value>
+    </data>
+    <data name="BackgroundImageBlurTitle" xml:space="preserve">
+        <value>背景虚化程度</value>
+    </data>
+    <data name="BackgroundImageBlurDescription" xml:space="preserve">
+        <value>调整延展背景的虚化程度，不影响原画清晰度。</value>
+    </data>
+    <data name="BackgroundImageModeTitle" xml:space="preserve">
+        <value>原画呈现方式</value>
+    </data>
+    <data name="BackgroundImageModeDescription" xml:space="preserve">
+        <value>为当前明暗主题单独保存呈现方式和图片强度。</value>
+    </data>
+    <data name="BackgroundImageSideBlend" xml:space="preserve">
+        <value>单边融景</value>
+    </data>
+    <data name="BackgroundImageCenteredBlend" xml:space="preserve">
+        <value>完整居中</value>
+    </data>
+    <data name="BackgroundImageBlurred" xml:space="preserve">
+        <value>柔焦满屏</value>
+    </data>
+    <data name="BackgroundImageLightOpacityTitle" xml:space="preserve">
+        <value>背景图片不透明度</value>
+    </data>
+    <data name="BackgroundImageLightOpacityDescription" xml:space="preserve">
+        <value>降低数值，让图片融入浅色底面，不压暗图片。</value>
     </data>
     <data name="TriggerDate" xml:space="preserve">
         <value>触发日期</value>
@@ -1499,14 +1679,27 @@
         <value>未选择设备，请先选择设备</value>
     </data>
 
+    <data name="Preset" xml:space="preserve">
+        <value>预设</value>
+    </data>
+
     <data name="ResourcePresetConfig" xml:space="preserve">
         <value>资源预设配置</value>
     </data>
     <data name="UseFingerprintMatching" xml:space="preserve">
         <value>使用指纹匹配设备</value>
     </data>
-    <data name="LiveView" xml:space="preserve">
+<data name="LiveView" xml:space="preserve">
         <value>实时视图</value>
+    </data>
+    <data name="LiveViewNoImageReasonAdb" xml:space="preserve">
+        <value>可能原因: 模拟器窗口最小化/屏幕关闭、截图方式不兼容、设备未完全启动</value>
+    </data>
+    <data name="LiveViewNoImageReasonWindow" xml:space="preserve">
+        <value>可能原因: 目标窗口最小化/隐藏/被遮挡、截图方式不兼容</value>
+    </data>
+    <data name="LiveViewNoImageWarning" xml:space="preserve">
+        <value>实时画面已连接但无法获取画面 ({0}), {1}</value>
     </data>
     <data name="Running" xml:space="preserve">
         <value>运行中</value>
@@ -1523,8 +1716,11 @@
     <data name="PlayCoverBundleIdentifier" xml:space="preserve">
         <value>应用标识符</value>
     </data>
-    <data name="PlayCoverAddressEmpty" xml:space="preserve">
+<data name="PlayCoverAddressEmpty" xml:space="preserve">
         <value>PlayCover 地址不能为空</value>
+    </data>
+    <data name="PlayCoverEditor" xml:space="preserve">
+        <value>PlayCover 编辑器</value>
     </data>
     <data name="Reconnect" xml:space="preserve">
         <value>重新连接</value>
@@ -1545,7 +1741,7 @@
         <value>重命名</value>
     </data>
     <data name="TaskRenamePlaceholder" xml:space="preserve">
-        <value>输入自定义显示名称（可选）</value>
+        <value>输入配置名称</value>
     </data>
     <data name="TaskRemark" xml:space="preserve">
         <value>备注</value>
@@ -1560,7 +1756,7 @@
             <value>需要管理员权限</value>
         </data>
         <data name="AdminPermissionRequiredDetail" xml:space="preserve">
-            <value>目标进程以管理员权限运行，请以管理员身份重新启动本程序</value>
+            <value>当前控制器需要管理员权限，请以管理员身份重新启动本程序</value>
         </data>
         <data name="StartupErrorTitle" xml:space="preserve">
             <value>启动失败</value>
@@ -1576,6 +1772,17 @@
         </data>
         <data name="MSVC2022Missing" xml:space="preserve">
             <value>检测到缺少运行库 Runtime，请尝试下载并安装最新 Microsoft Visual C++ Redistributable (x64) 运行库。</value>
+        </data>
+        <data name="MaaNativeLibraryMissing" xml:space="preserve">
+            <value>检测到缺少 MAA 依赖文件，请重新完整解压或重新安装程序。</value>
+        </data>
+        <data name="MaaNativeLibraryMissingDetail" xml:space="preserve">
+            <value>缺失文件：{0}
+
+建议检查目录：
+{1}
+
+请不要只单独复制主程序文件。</value>
         </data>
         <data name="MSVC2022DownloadLink" xml:space="preserve">
             <value>下载链接：https://aka.ms/vs/17/release/vc_redist.x64.exe</value>
@@ -1628,9 +1835,508 @@
         <data name="TempDirWarningHint" xml:space="preserve">
             <value>小提示：建议解压到一个专门的文件夹，比如「D:\MFA」，别放桌面或者下载文件夹，那样更方便管理。</value>
         </data>
-        <data name="ExitProgram" xml:space="preserve">
-            <value>退出程序</value>
-        </data>
-    
-    </root>
+    <data name="ExitProgram" xml:space="preserve">
+        <value>退出程序</value>
+    </data>
+    <data name="PreventSleep" xml:space="preserve">
+        <value>运行时阻止息屏</value>
+    </data>
+    <data name="Search" xml:space="preserve">
+        <value>搜索...</value>
+    </data>
+    <data name="Config" xml:space="preserve">
+        <value>配置</value>
+    </data>
+    <data name="TutorialStepConnectTitle" xml:space="preserve">
+        <value>工具栏概览</value>
+    </data>
+    <data name="TutorialStepConnectDesc" xml:space="preserve">
+        <value>这是顶部工具栏，包含资源切换、控制器选择、设备连接等核心功能，接下来逐一介绍。</value>
+    </data>
+    <data name="TutorialStepAddTaskTitle" xml:space="preserve">
+        <value>任务列表</value>
+    </data>
+    <data name="TutorialStepAddTaskDesc" xml:space="preserve">
+        <value>在任务列表中勾选需要执行的任务，拖拽可调整顺序。点击每个任务右侧的设置图标，可在「任务设置」面板中切换查看该任务的详细参数。</value>
+    </data>
+    <data name="TutorialStepMultiConfigTitle" xml:space="preserve">
+        <value>管理多个配置</value>
+    </data>
+    <data name="TutorialStepMultiConfigDesc" xml:space="preserve">
+        <value>第三步，通过顶部标签页新建或切换不同的配置——例如一个用于日常挂机，另一个用于实时小工具，各配置的任务和设备设置互相独立。</value>
+    </data>
+    <data name="TutorialNext" xml:space="preserve">
+        <value>下一步</value>
+    </data>
+    <data name="TutorialPrevious" xml:space="preserve">
+        <value>上一步</value>
+    </data>
+    <data name="TutorialFinish" xml:space="preserve">
+        <value>知道了</value>
+    </data>
+    <data name="TutorialStepTaskOptionsTitle" xml:space="preserve">
+        <value>任务设置</value>
+    </data>
+    <data name="TutorialStepTaskOptionsDesc" xml:space="preserve">
+        <value>这里显示当前选中任务的详细参数设置。在任务列表中点击不同任务右侧的设置图标，此面板会切换显示对应任务的选项。</value>
+    </data>
+    <data name="TutorialStepSettingsTitle" xml:space="preserve">
+        <value>设置</value>
+    </data>
+    <data name="TutorialStepSettingsDesc" xml:space="preserve">
+        <value>点击左侧菜单栏底部的设置图标，可以配置软件的全局选项，包括主题、语言、通知等。</value>
+    </data>
+    <data name="TutorialStepResourceTitle" xml:space="preserve">
+        <value>资源切换</value>
+    </data>
+    <data name="TutorialStepResourceDesc" xml:space="preserve">
+        <value>通过此下拉框切换不同的资源包。不同资源包可能包含不同的任务集合和配置。</value>
+    </data>
+    <data name="TutorialStepControllerTitle" xml:space="preserve">
+        <value>控制器类型</value>
+    </data>
+    <data name="TutorialStepControllerDesc" xml:space="preserve">
+        <value>选择控制器类型：电脑端、电脑端-备选、电脑端-前台或安卓端等，根据你的使用场景选择合适的连接方式。</value>
+    </data>
+    <data name="TutorialStepDeviceTitle" xml:space="preserve">
+        <value>设备选择</value>
+    </data>
+    <data name="TutorialStepDeviceDesc" xml:space="preserve">
+        <value>在此选择要连接的目标设备或窗口。下拉列表会显示当前可用的设备。</value>
+    </data>
+    <data name="TutorialStepConnectionTitle" xml:space="preserve">
+        <value>连接操作</value>
+    </data>
+    <data name="TutorialStepConnectionDesc" xml:space="preserve">
+        <value>这里包含刷新设备列表、重新连接等按钮，以及当前连接状态指示器（绿色表示已连接，红色表示未连接）。点击「开始任务」按钮即可运行已勾选的任务。</value>
+    </data>
+    <data name="TutorialStepLogTitle" xml:space="preserve">
+        <value>运行日志</value>
+    </data>
+    <data name="TutorialStepLogDesc" xml:space="preserve">
+        <value>任务执行过程中的日志信息会显示在这里，方便实时查看运行状态和排查问题。</value>
+    </data>
+    <data name="TutorialStepSelectAllTitle" xml:space="preserve">
+        <value>全选与全不选</value>
+    </data>
+    <data name="TutorialStepSelectAllDesc" xml:space="preserve">
+        <value>这两个按钮可以快速勾选或取消勾选所有任务。左侧为「全选」，右侧为「全不选」。</value>
+    </data>
+    <data name="TutorialStepAddTaskBtnTitle" xml:space="preserve">
+        <value>添加与重置任务</value>
+    </data>
+    <data name="TutorialStepAddTaskBtnDesc" xml:space="preserve">
+        <value>「添加任务」按钮可以将新任务加入列表；「重置任务」按钮可以将任务列表恢复为默认状态。</value>
+    </data>
+    <data name="TutorialStepResetTaskTitle" xml:space="preserve">
+        <value>开始任务</value>
+    </data>
+    <data name="TutorialStepResetTaskDesc" xml:space="preserve">
+        <value>点击此按钮开始执行已勾选的任务。运行中再次点击可停止任务。</value>
+    </data>
+    <data name="TutorialStepTaskInteractTitle" xml:space="preserve">
+        <value>任务交互技巧</value>
+    </data>
+    <data name="TutorialStepTaskInteractDesc" xml:space="preserve">
+        <value>左键点击复选框可勾选/取消任务；右键点击复选框可设为「仅执行一次」（半选状态）。</value>
+    </data>
+    <data name="TutorialStepTaskItemTipTitle" xml:space="preserve">
+        <value>任务项操作</value>
+    </data>
+    <data name="TutorialStepTaskItemTipDesc" xml:space="preserve">
+        <value>右键点击任务项可弹出菜单，支持单独运行、备注和删除操作。点击右侧设置图标可查看该任务的详细参数。</value>
+    </data>
+    <data name="TutorialStepExportLogTitle" xml:space="preserve">
+        <value>导出日志</value>
+    </data>
+    <data name="TutorialStepExportLogDesc" xml:space="preserve">
+        <value>点击此按钮可以将运行日志导出保存到文件，方便排查问题或分享给开发者。</value>
+    </data>
+    <data name="TutorialStepSettingsPageTitle" xml:space="preserve">
+        <value>设置页面</value>
+    </data>
+    <data name="TutorialStepSettingsPageDesc" xml:space="preserve">
+        <value>这是设置页面。左侧或顶部的导航栏可以快速跳转到不同的设置分类，右侧显示对应分类的详细设置项。</value>
+    </data>
+    <data name="TutorialStepStartupSettingsTitle" xml:space="preserve">
+        <value>启动设置</value>
+    </data>
+    <data name="TutorialStepStartupSettingsDesc" xml:space="preserve">
+        <value>在这里可以配置任务开始前和结束后的自动操作、模拟器/游戏启动路径、启动参数和等待时间等。</value>
+    </data>
+    <data name="TutorialStepBeforeAfterTaskTitle" xml:space="preserve">
+        <value>启动前与结束后操作</value>
+    </data>
+    <data name="TutorialStepBeforeAfterTaskDesc" xml:space="preserve">
+        <value>「启动后操作」可在任务开始前自动执行指定操作（如进入特定界面）；「结束后操作」可在所有任务完成后自动执行（如退出游戏、关闭模拟器）。</value>
+    </data>
+    <data name="TutorialStepSoftwarePathTitle" xml:space="preserve">
+        <value>设置启动路径</value>
+    </data>
+    <data name="TutorialStepSoftwarePathDesc" xml:space="preserve">
+        <value>在此填写模拟器或游戏的启动路径，实现全自动挂机。注意：需要在「连接操作」中选择「启动游戏」或「启动并执行」，或在「连接设置」中开启「连接失败时尝试启动」，启动路径才会生效。</value>
+    </data>
+    <data name="TutorialStepRewatchTitle" xml:space="preserve">
+        <value>重新观看教程</value>
+    </data>
+    <data name="TutorialStepRewatchDesc" xml:space="preserve">
+        <value>如果以后需要再次查看使用教程，可以在「设置」→「关于我们」页面底部找到「使用教程」按钮，随时重新观看。</value>
+    </data>
+    <data name="Tutorial" xml:space="preserve">
+        <value>使用教程</value>
+    </data>
+    <data name="SpecialTask" xml:space="preserve">
+        <value>特殊任务</value>
+    </data>
+    <data name="SpecialTask_Countdown" xml:space="preserve">
+        <value>倒计时</value>
+    </data>
+    <data name="SpecialTask_TimedWait" xml:space="preserve">
+        <value>定时等待</value>
+    </data>
+    <data name="SpecialTask_Toast" xml:space="preserve">
+        <value>通知</value>
+    </data>
+    <data name="SpecialTask_CustomProgram" xml:space="preserve">
+        <value>自定义程序</value>
+    </data>
+    <data name="SpecialTask_KillProcess" xml:space="preserve">
+        <value>结束进程</value>
+    </data>
+    <data name="SpecialTask_ComputerOperation" xml:space="preserve">
+        <value>电脑操作</value>
+    </data>
+    <data name="SpecialTask_Webhook" xml:space="preserve">
+        <value>Webhook</value>
+    </data>
+    <data name="SpecialTask_SwitchInstance" xml:space="preserve">
+        <value>切换实例</value>
+    </data>
+    <data name="SpecialTask_CountdownDesc" xml:space="preserve">
+        <value>在指定的秒数后继续执行下一个任务，支持 `1~86400` 秒（24小时），可用于任务之间的延迟等待。</value>
+    </data>
+    <data name="SpecialTask_TimedWaitDesc" xml:space="preserve">
+        <value>暂停任务队列，等待到当天指定的时刻（时:分）后再继续执行，若该时刻已过则等待到次日对应时刻。</value>
+    </data>
+    <data name="SpecialTask_ToastDesc" xml:space="preserve">
+        <value>发送应用内 Toast 浮窗通知，可自定义标题和内容，适用于任务完成提醒等场景。</value>
+    </data>
+    <data name="SpecialTask_CustomProgramDesc" xml:space="preserve">
+        <value>启动外部程序或脚本，支持设置程序路径和命令行参数，可选择是否等待程序退出后再继续。</value>
+    </data>
+    <data name="SpecialTask_KillProcessDesc" xml:space="preserve">
+        <value>终止指定名称的进程（不含 `.exe` 后缀），将强制结束所有匹配的进程实例。</value>
+    </data>
+    <data name="SpecialTask_ComputerOperationDesc" xml:space="preserve">
+        <value>执行系统级操作，支持关机、重启、睡眠和休眠，适用于任务完成后自动关机等场景。</value>
+    </data>
+    <data name="SpecialTask_WebhookDesc" xml:space="preserve">
+        <value>发送 HTTP 请求到指定 URL，支持 `GET`/`POST` 方法，可自定义请求体和 Content-Type。</value>
+    </data>
+    <data name="SpecialTask_SwitchInstanceDesc" xml:space="preserve">
+        <value>停止当前实例任务，切换到目标实例（可为自己）并重新连接模拟器后启动目标任务，用于多账号轮换或单实例循环执行。</value>
+    </data>
+    <data name="SpecialTask_CountdownSeconds" xml:space="preserve">
+        <value>倒计时（秒）</value>
+    </data>
+    <data name="SpecialTask_SwitchInstanceTarget" xml:space="preserve">
+        <value>目标实例</value>
+    </data>
+    <data name="SpecialTask_WaitUntilTime" xml:space="preserve">
+        <value>等待到（时:分）</value>
+    </data>
+    <data name="SpecialTask_NotificationTitle" xml:space="preserve">
+        <value>通知标题</value>
+    </data>
+    <data name="SpecialTask_NotificationContent" xml:space="preserve">
+        <value>通知内容</value>
+    </data>
+    <data name="SpecialTask_ProgramPath" xml:space="preserve">
+        <value>程序路径</value>
+    </data>
+    <data name="SpecialTask_Arguments" xml:space="preserve">
+        <value>附加参数</value>
+    </data>
+    <data name="SpecialTask_WaitForExit" xml:space="preserve">
+        <value>等待程序退出</value>
+    </data>
+    <data name="SpecialTask_KillSelfProcess" xml:space="preserve">
+        <value>结束自身进程</value>
+    </data>
+    <data name="SpecialTask_KillSelfProcessDesc" xml:space="preserve">
+        <value>开启时结束本程序自身进程；关闭后可输入其他进程名称来结束</value>
+    </data>
+    <data name="SpecialTask_ProcessSettings" xml:space="preserve">
+        <value>进程设置</value>
+    </data>
+    <data name="SpecialTask_ProcessName" xml:space="preserve">
+        <value>进程名称</value>
+    </data>
+    <data name="SpecialTask_OperationType" xml:space="preserve">
+        <value>操作类型</value>
+    </data>
+    <data name="SpecialTask_RequestMethod" xml:space="preserve">
+        <value>请求方法</value>
+    </data>
+    <data name="SpecialTask_RequestBody" xml:space="preserve">
+        <value>请求体</value>
+    </data>
+    <data name="SpecialTask_SelectProgram" xml:space="preserve">
+        <value>选择程序</value>
+    </data>
+    <data name="SpecialTask_ProcessNamePlaceholder" xml:space="preserve">
+        <value>如 notepad.exe</value>
+    </data>
+    <data name="SpecialTask_ProcessNameExample" xml:space="preserve">
+        <value>如 notepad.exe</value>
+    </data>
+    <data name="SpecialTask_Shutdown" xml:space="preserve">
+        <value>关机</value>
+    </data>
+    <data name="SpecialTask_Restart" xml:space="preserve">
+        <value>重启</value>
+    </data>
+    <data name="SpecialTask_Sleep" xml:space="preserve">
+        <value>睡眠</value>
+    </data>
+    <data name="SpecialTask_Hibernate" xml:space="preserve">
+        <value>休眠</value>
+    </data>
+    <data name="InstanceSelectTooltip" xml:space="preserve">
+        <value>选择实例</value>
+    </data>
+    <data name="InstanceAddTooltip" xml:space="preserve">
+        <value>添加实例</value>
+    </data>
+    <data name="InstanceAddFollowLast" xml:space="preserve">
+        <value>跟随最右侧配置</value>
+    </data>
+    <data name="InstancePresetTaskCountFormat" xml:space="preserve">
+        <value>{0}/{1} 个任务</value>
+    </data>
+    <data name="ExpandDescription" xml:space="preserve">
+        <value>展开描述</value>
+    </data>
+    <data name="CollapseDescription" xml:space="preserve">
+        <value>收起描述</value>
+    </data>
+    <data name="InstanceCannotCloseLast" xml:space="preserve">
+        <value>不能关闭最后一个实例</value>
+    </data>
+    <data name="InstanceRunningCloseConfirm" xml:space="preserve">
+        <value>实例正在运行，确定要停止并关闭吗？</value>
+    </data>
+    <data name="InstanceCloseTitle" xml:space="preserve">
+        <value>关闭实例</value>
+    </data>
+    <data name="InstanceRunningCannotClose" xml:space="preserve">
+        <value>实例正在运行中，请先停止任务后再关闭</value>
+    </data>
+    <data name="InstanceTimerReassigned" xml:space="preserve">
+        <value>实例 "{0}" 已关闭，其关联的定时任务已自动转移到其他实例</value>
+    </data>
+    <data name="MonitorSortDefault" xml:space="preserve">
+        <value>默认</value>
+    </data>
+    <data name="MonitorSortByStatus" xml:space="preserve">
+        <value>按状态</value>
+    </data>
+    <data name="MonitorSortByName" xml:space="preserve">
+        <value>按名称</value>
+    </data>
+    <data name="MonitorSortByCreatedTime" xml:space="preserve">
+        <value>按创建时间</value>
+    </data>
+    <data name="MonitorForceRefresh" xml:space="preserve">
+        <value>强制刷新</value>
+    </data>
+    <data name="MonitorFullScreen" xml:space="preserve">
+        <value>全屏显示</value>
+    </data>
+    <data name="MonitorCopyScreenshot" xml:space="preserve">
+        <value>复制截图</value>
+    </data>
+    <data name="MonitorDisconnect" xml:space="preserve">
+        <value>断开连接</value>
+    </data>
+    <data name="MonitorTryConnect" xml:space="preserve">
+        <value>尝试连接</value>
+    </data>
+    <data name="MonitorLiveBadge" xml:space="preserve">
+        <value>LIVE</value>
+    </data>
+    <data name="ZoomOut" xml:space="preserve">
+        <value>缩小</value>
+    </data>
+    <data name="ZoomIn" xml:space="preserve">
+        <value>放大</value>
+    </data>
+    <data name="TimerStopConnectedProcess" xml:space="preserve">
+        <value>关闭连接的进程</value>
+    </data>
+    <data name="TimerStopMFA" xml:space="preserve">
+        <value>关闭本程序</value>
+    </data>
+    <data name="AddTimer" xml:space="preserve">
+        <value>添加定时</value>
+    </data>
+    <data name="RemoveTimer" xml:space="preserve">
+        <value>删除定时</value>
+    </data>
+  <data name="InstanceDropdownSearch" xml:space="preserve">
+    <value>搜索配置</value>
+  </data>
+  <data name="InstanceDropdownOpenConfigs" xml:space="preserve">
+    <value>打开配置</value>
+  </data>
+  <data name="InstanceDropdownRecentClosed" xml:space="preserve">
+    <value>最近关闭</value>
+  </data>
+  <data name="InstanceDropdownNoOpenConfigs" xml:space="preserve">
+    <value>暂无打开的配置</value>
+  </data>
+  <data name="InstanceDropdownNoRecentClosed" xml:space="preserve">
+    <value>暂无最近关闭记录</value>
+  </data>
+  <data name="InstanceDropdownCloseConfig" xml:space="preserve">
+    <value>关闭配置</value>
+  </data>
+  <data name="InstanceDropdownJustNow" xml:space="preserve">
+    <value>刚刚</value>
+  </data>
+  <data name="GlobalBatchStartup" xml:space="preserve">
+    <value>应用启动时批量启动</value>
+  </data>
+  <data name="GlobalBatchStartupDescription" xml:space="preserve">
+    <value>启用后，应用启动和启动类定时器会按下方各实例设置批量执行。</value>
+  </data>
+  <data name="InstanceStartupSettings" xml:space="preserve">
+    <value>各实例启动设置</value>
+  </data>
+  <data name="RefreshInstanceList" xml:space="preserve">
+    <value>刷新实例列表</value>
+  </data>
+  <data name="IncludeInBatchStartup" xml:space="preserve"><value>包含在批量启动中</value></data>
+  <data name="ExtraLaunchItems" xml:space="preserve"><value>额外启动项</value></data>
+  <data name="ExtraLaunchItem" xml:space="preserve"><value>额外启动项</value></data>
+  <data name="AddExtraLaunchItem" xml:space="preserve"><value>添加启动项</value></data>
+  <data name="RemoveExtraLaunchItem" xml:space="preserve"><value>删除启动项</value></data>
+  <data name="LaunchItemName" xml:space="preserve"><value>启动项名称</value></data>
+  <data name="VirtualGamepadType" xml:space="preserve"><value>虚拟手柄类型</value></data>
+  <data name="CopyInstanceId" xml:space="preserve"><value>复制实例 ID</value></data>
+  <data name="HelpImproveSoftware" xml:space="preserve"><value>帮助改进软件</value></data>
+  <data name="HelpImproveSoftwareDescription" xml:space="preserve"><value>匿名发送崩溃信息、任务运行结果，以及失败任务的相关日志和错误截图，帮助资源作者定位问题。</value></data>
+  <data name="ExportInstanceConfig" xml:space="preserve"><value>导出实例配置</value></data>
+  <data name="ImportInstanceConfig" xml:space="preserve"><value>导入实例配置</value></data>
+  <data name="ExportToClipboard" xml:space="preserve"><value>复制到剪贴板</value></data>
+  <data name="ExportToFile" xml:space="preserve"><value>导出到文件</value></data>
+  <data name="ImportFromClipboard" xml:space="preserve"><value>从剪贴板导入</value></data>
+  <data name="ImportFromFile" xml:space="preserve"><value>从文件导入</value></data>
+  <data name="ExportInstanceConfigSuccess" xml:space="preserve"><value>实例配置已导出。</value></data>
+  <data name="ExportInstanceConfigFailed" xml:space="preserve"><value>实例配置导出失败。</value></data>
+  <data name="ImportInstanceConfigSuccess" xml:space="preserve"><value>实例配置已导入，共载入 {0} 个任务。</value></data>
+  <data name="ImportInstanceConfigInvalid" xml:space="preserve"><value>无法识别该实例配置。</value></data>
+  <data name="ImportInstanceConfigProjectMismatch" xml:space="preserve"><value>该配置属于其他项目，无法导入。</value></data>
+  <data name="ImportInstanceConfigUnsupportedVersion" xml:space="preserve"><value>该配置版本暂不受支持。</value></data>
+  <data name="DroppedResourceNameMismatch" xml:space="preserve">
+    <value>资源名称不匹配：压缩包为“{0}”，当前资源为“{1}”。</value>
+  </data>
+  <data name="DroppedResourcePackageInvalid" xml:space="preserve">
+    <value>该压缩包不是有效的资源更新包。</value>
+  </data>
+  <data name="DroppedResourceUpdateConfirm" xml:space="preserve">
+    <value>检测到“{0}”资源更新包。
+当前版本：{1}
+包版本：{2}
 
+是否使用该压缩包更新？</value>
+  </data>
+  <data name="DroppedResourceVersionTooLow" xml:space="preserve">
+    <value>压缩包版本 {0} 低于当前版本 {1}。</value>
+  </data>
+  <data name="StopTaskBeforeUpdateResource" xml:space="preserve">
+    <value>更新资源前请先停止任务</value>
+  </data>
+  <data name="DroppedResourceRidMismatch" xml:space="preserve">
+    <value>资源 ID 不匹配：压缩包为“{0}”，当前资源为“{1}”。</value>
+  </data>
+  <!-- Android mobile interface -->
+  <data name="AccentColor" xml:space="preserve"><value>强调色</value></data>
+  <data name="Appearance" xml:space="preserve"><value>外观</value></data>
+  <data name="ConfigurationActive" xml:space="preserve"><value>已切换至该配置</value></data>
+  <data name="ConfigurationAdded" xml:space="preserve"><value>配置已添加</value></data>
+  <data name="ConfigurationDeleted" xml:space="preserve"><value>配置已删除</value></data>
+  <data name="ConfigurationRenamed" xml:space="preserve"><value>配置已重命名</value></data>
+  <data name="Configurations" xml:space="preserve"><value>配置</value></data>
+  <data name="CurrentConfiguration" xml:space="preserve"><value>当前配置</value></data>
+  <data name="Dark" xml:space="preserve"><value>深色</value></data>
+  <data name="DisplayLanguage" xml:space="preserve"><value>显示语言</value></data>
+  <data name="ForceScheduledStartDescription" xml:space="preserve"><value>停止当前任务，并在停止完成后启动计划任务</value></data>
+  <data name="Idle" xml:space="preserve"><value>空闲</value></data>
+  <data name="Language" xml:space="preserve"><value>语言</value></data>
+  <data name="Light" xml:space="preserve"><value>浅色</value></data>
+  <data name="RuntimeReady" xml:space="preserve"><value>正在初始化控制器</value></data>
+  <data name="Schedule" xml:space="preserve"><value>定时</value></data>
+  <data name="ScheduleDescription" xml:space="preserve"><value>配置任务的定时启动计划</value></data>
+  <data name="SingleActiveConfiguration" xml:space="preserve"><value>同一时间只能运行一个配置</value></data>
+  <data name="StartStop" xml:space="preserve"><value>任务控制</value></data>
+  <data name="StartTasks" xml:space="preserve"><value>开始任务</value></data>
+  <data name="StopBeforeDelete" xml:space="preserve"><value>请先停止该配置的任务，再删除</value></data>
+  <data name="StopBeforeSwitch" xml:space="preserve"><value>请先停止当前任务，再切换配置</value></data>
+  <data name="StopTasks" xml:space="preserve"><value>停止任务</value></data>
+  <data name="TargetPackage" xml:space="preserve"><value>目标应用包名</value></data>
+  <data name="TaskQueue" xml:space="preserve"><value>任务列表</value></data>
+  <data name="TaskQueueDescription" xml:space="preserve"><value>选择任务并调整执行顺序</value></data>
+  <data name="Tasks" xml:space="preserve"><value>任务</value></data>
+  <data name="ThemeMode" xml:space="preserve"><value>主题模式</value></data>
+  <data name="UserLogs" xml:space="preserve"><value>用户日志</value></data>
+  <data name="VirtualAlreadyRunning" xml:space="preserve"><value>虚拟屏幕已在运行</value></data>
+  <data name="VirtualAppLaunched" xml:space="preserve"><value>已在虚拟屏幕启动应用</value></data>
+  <data name="VirtualCreateFailed" xml:space="preserve"><value>创建虚拟屏幕失败</value></data>
+  <data name="VirtualDisplay" xml:space="preserve"><value>虚拟屏幕</value></data>
+  <data name="VirtualLaunchFailed" xml:space="preserve"><value>启动应用失败</value></data>
+  <data name="VirtualNoActivityOptions" xml:space="preserve"><value>无法创建应用启动参数</value></data>
+  <data name="VirtualNoDisplayManager" xml:space="preserve"><value>无法获取 Android 显示管理服务</value></data>
+  <data name="VirtualOperationFailed" xml:space="preserve"><value>虚拟屏幕操作失败</value></data>
+  <data name="VirtualPackageNotFound" xml:space="preserve"><value>未找到目标应用</value></data>
+  <data name="VirtualPackageRequired" xml:space="preserve"><value>请输入目标应用包名</value></data>
+  <data name="VirtualRequiresAndroid8" xml:space="preserve"><value>虚拟屏幕需要 Android 8.0 或更高版本</value></data>
+  <data name="VirtualStarted" xml:space="preserve"><value>虚拟屏幕已启动</value></data>
+  <data name="VirtualStopped" xml:space="preserve"><value>虚拟屏幕未启动</value></data>
+  <data name="VirtualStoppedDone" xml:space="preserve"><value>虚拟屏幕已停止</value></data>
+  <data name="VirtualUnsupported" xml:space="preserve"><value>控制器未连接，无法获取画面</value></data>
+  <data name="Blue" xml:space="preserve"><value>蓝色</value></data>
+  <data name="Green" xml:space="preserve"><value>绿色</value></data>
+  <data name="Red" xml:space="preserve"><value>红色</value></data>
+  <data name="Orange" xml:space="preserve"><value>橙色</value></data>
+  <data name="Purple" xml:space="preserve"><value>紫色</value></data>
+  <data name="AndroidVirtualDisplayMode" xml:space="preserve"><value>后台模式 · 虚拟屏</value></data>
+  <data name="AndroidCurrentScreenMode" xml:space="preserve"><value>前台模式 · 当前屏</value></data>
+  <data name="CurrentScreen" xml:space="preserve"><value>当前屏幕</value></data>
+  <data name="RestoreInputResourceDefault" xml:space="preserve"><value>恢复此项默认值</value></data>
+  <data name="RestoreGroupResourceDefaults" xml:space="preserve"><value>恢复本组默认值</value></data>
+  <data name="RestoreResourceDefaultsConfirmation" xml:space="preserve"><value>将“{0}”中 {1} 项恢复为默认值，之后随资源的默认设置变化。默认值不是预设方案中的值；子选项的设置会保留。</value></data>
+  <data name="RestoreResourceDefaultsConfirm" xml:space="preserve"><value>恢复本组</value></data>
+  <data name="ResetTasksToPreset" xml:space="preserve"><value>重置为预设“{0}”</value></data>
+  <data name="ResumeInterruptedQueue" xml:space="preserve"><value>重新启动队列时，从上次未完成的任务继续（自动跳过已成功的任务）</value></data>
+  <data name="TaskConfigurationTitle" xml:space="preserve"><value>任务配置</value></data>
+  <data name="TaskCleanupPaused" xml:space="preserve"><value>较多任务未在资源中找到，已暂停自动清理，请检查资源包。</value></data>
+  <data name="TaskMissingFromResource" xml:space="preserve"><value>资源中已没有这个任务；下次启动软件时若仍缺失，将自动移除。</value></data>
+  <data name="TaskConfigurationReadFailed" xml:space="preserve"><value>任务配置读取失败，已保留原配置。详情请查看日志。</value></data>
+  <data name="TaskConfigurationDefinitionsNotLoaded" xml:space="preserve"><value>资源任务定义尚未完整加载，已保留原任务配置。详情请查看日志。</value></data>
+  <data name="TaskConfigurationDefinitionsInvalid" xml:space="preserve"><value>资源任务定义无效，已保留原任务配置。请检查资源包，详情请查看日志。</value></data>
+  <data name="TaskConfigurationSaveFailed" xml:space="preserve"><value>任务配置保存失败，已保留原配置。详情请查看日志。</value></data>
+  <data name="TaskConfigurationInstanceDeleted" xml:space="preserve"><value>实例已删除，无法保存任务配置。详情请查看日志。</value></data>
+  <data name="TaskConfigurationSyncFailed" xml:space="preserve"><value>任务配置同步失败，已阻止任务执行。详情请查看日志。</value></data>
+  <data name="OptionCaseDefinitionInvalid" xml:space="preserve"><value>此选项的可选项定义缺失或名称重复，请检查资源包。</value></data>
+  <data name="OptionSavedSelectionInvalid" xml:space="preserve"><value>之前保存的选择已失效，请重新选择。</value></data>
+  <data name="OptionDefaultCaseUnavailable" xml:space="preserve"><value>资源指定的默认选项不存在，请检查资源包或重新选择。</value></data>
+  <data name="TaskExecutionBlockedByOptions" xml:space="preserve"><value>全局、资源或控制器选项无效，已阻止执行任务：{0}。请在选项面板重新选择或修正输入。</value></data>
+  <data name="TaskSkippedInvalidOptions" xml:space="preserve"><value>任务选项无效，已跳过：{0}。请在选项面板重新选择或修正输入。</value></data>
+  <data name="ExportLogSplitArchive" xml:space="preserve">
+      <value>日志导出分卷</value>
+  </data>
+    <data name="AutoStartUnavailableInMultiInstance" xml:space="preserve">
+        <value>自启动任务在多开模式下不可用</value>
+    </data>
+</root>

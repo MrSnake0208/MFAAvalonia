@@ -41,6 +41,7 @@ public partial class ScreenshotViewModel : ViewModelBase
                     Name = "截图前启动",
                     Type = MFATask.MFATaskType.MFA,
                     Action = async () => await vm.Processor.TestConnecting(),
+                    OwnerViewModel = vm,
                 });
                 vm.Processor.TaskQueue.Enqueue(new MFATask
                 {
@@ -48,9 +49,12 @@ public partial class ScreenshotViewModel : ViewModelBase
                     Type = MFATask.MFATaskType.MFA,
                     Action = async () => await TaskManager.RunTaskAsync(() =>
                     {
-                        var bitmap = vm.Processor.GetLiveView();
+                        var bitmap = vm.Processor.GetBitmapImage(false);
                         if (bitmap == null)
+                        {
                             ToastHelper.Warn(LangKeys.ScreenshotFailed.ToLocalization());
+                            return;
+                        }
 
                         DispatcherHelper.PostOnMainThread((() =>
                         {
@@ -60,6 +64,7 @@ public partial class ScreenshotViewModel : ViewModelBase
                             TaskName = string.Empty;
                         }));
                     }, name: "截图测试"),
+                    OwnerViewModel = vm,
                 });
                 vm.Processor.Start(true, checkUpdate: false);
 
@@ -67,9 +72,13 @@ public partial class ScreenshotViewModel : ViewModelBase
             else
                 TaskManager.RunTaskAsync(() =>
                 {
-                    var bitmap = vm.Processor.GetLiveViewCached();
+                    // Manual screenshots must request a fresh frame even when live view is disabled.
+                    var bitmap = vm.Processor.GetBitmapImage(false);
                     if (bitmap == null)
+                    {
                         ToastHelper.Warn(LangKeys.ScreenshotFailed.ToLocalization());
+                        return;
+                    }
 
                     DispatcherHelper.PostOnMainThread((() =>
                     {
@@ -82,7 +91,7 @@ public partial class ScreenshotViewModel : ViewModelBase
         }
         catch (Exception e)
         {
-            LoggerHelper.Error(e);
+            LoggerHelper.Error($"执行截图流程失败：原因={e.Message}", e);
         }
     }
 

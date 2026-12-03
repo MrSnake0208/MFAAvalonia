@@ -17,7 +17,7 @@ public static class ScriptRunner
     /// 运行脚本（前置或后置）
     /// </summary>
     /// <param name="scriptType">脚本类型: "Prescript" 或 "Post-script"</param>
-    public static async Task RunScriptAsync(string scriptType = "Prescript")
+    public static async Task RunScriptAsync(string scriptType = "Prescript", InstanceConfiguration? instanceConfiguration = null)
     {
         var configKey = scriptType switch
         {
@@ -29,13 +29,14 @@ public static class ScriptRunner
         if (configKey == null)
             return;
 
-        var scriptPath = ConfigurationManager.CurrentInstance.GetValue(configKey, string.Empty);
+        var config = instanceConfiguration ?? ConfigurationManager.CurrentInstance;
+        var scriptPath = config.GetValue(configKey, string.Empty);
         if (string.IsNullOrWhiteSpace(scriptPath))
             return;
 
         if (!await ExecuteScriptAsync(scriptPath))
         {
-            LoggerHelper.Error($"Failed to execute the {scriptType}.");
+            LoggerHelper.Error($"执行脚本失败：脚本类型={scriptType}，脚本路径={scriptPath}");
         }
     }
 
@@ -90,13 +91,15 @@ public static class ScriptRunner
                     UseShellExecute = !createNoWindow,
                 },
             };
+            LoggerHelper.Info($"开始执行脚本：文件={fileName}，参数={arguments}，无窗口={createNoWindow}，最小化={minimized}");
             process.Start();
             await process.WaitForExitAsync();
+            LoggerHelper.Info($"脚本执行完成：文件={fileName}，退出码={process.ExitCode}");
             return true;
         }
         catch (Exception ex)
         {
-            LoggerHelper.Error($"Script execution failed: {ex.Message}");
+            LoggerHelper.Error($"脚本执行异常：脚本路径={scriptPath}，原因={ex.Message}", ex);
             return false;
         }
     }
@@ -113,7 +116,8 @@ public static class ScriptRunner
         string exePath, 
         double waitTimeInSeconds, 
         CancellationToken token,
-        Action<double>? logAction = null)
+        Action<double>? logAction = null,
+        InstanceConfiguration? instanceConfiguration = null)
     {
         if (string.IsNullOrWhiteSpace(exePath) || !File.Exists(exePath))
             return null;
@@ -127,7 +131,8 @@ public static class ScriptRunner
         };
 
         Process? softwareProcess = null;
-        var emulatorConfig = ConfigurationManager.CurrentInstance.GetValue(ConfigurationKeys.EmulatorConfig, string.Empty);
+        var config = instanceConfiguration ?? ConfigurationManager.CurrentInstance;
+        var emulatorConfig = config.GetValue(ConfigurationKeys.EmulatorConfig, string.Empty);
 
         if (Process.GetProcessesByName(processName).Length == 0)
         {

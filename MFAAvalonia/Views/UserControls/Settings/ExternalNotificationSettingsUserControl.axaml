@@ -19,8 +19,9 @@
         <settings:ExternalNotificationSettingsUserControlModel />
     </Design.DataContext>
     <StackPanel Spacing="5"
-                IsEnabled="{calcBinding:Binding '!IsConfigReadOnly', Source={x:Static helper:Instances.RootViewModel}}">
+                IsEnabled="{calcBinding:Binding '!IsRunning', Source={x:Static helper:Instances.RootViewModel}}">
         <suki:GlassCard IsVisible="{calcBinding:Binding 'EnabledExternalNotificationProviderCount > 0'}"
+                        Classes="ScenicPanel"
                         Padding="25,7,25,7">
             <StackPanel Spacing="8">
                 <DockPanel>
@@ -79,7 +80,7 @@
                 </DockPanel>
             </StackPanel>
         </suki:GlassCard>
-        <suki:GlassCard Padding="25,5,25,5">
+        <suki:GlassCard Classes="ScenicPanel" Padding="25,5,25,5">
             <StackPanel Spacing="8">
                 <DockPanel>
                     <ToggleSwitch
@@ -126,7 +127,7 @@
             </StackPanel>
 
         </suki:GlassCard>
-        <suki:GlassCard Padding="25,5,25,5">
+        <suki:GlassCard Classes="ScenicPanel" Padding="25,5,25,5">
             <StackPanel Spacing="8">
                 <DockPanel>
                     <ToggleSwitch
@@ -152,7 +153,7 @@
                         <StackPanel HorizontalAlignment="Left" VerticalAlignment="Center">
                             <TextBlock
                                 FontSize="16"
-                                Text="{markup:I18n {x:Static helper:LangKeys.ExternalNotificationBotToken}}"
+                                Text="{markup:I18n {x:Static helper:LangKeys.ExternalNotificationEmailAccount}}"
                                 VerticalAlignment="Center" />
                         </StackPanel>
                     </DockPanel>
@@ -173,7 +174,7 @@
             </StackPanel>
 
         </suki:GlassCard>
-        <suki:GlassCard Padding="25,5,25,5">
+        <suki:GlassCard Classes="ScenicPanel" Padding="25,5,25,5">
             <StackPanel Spacing="8">
                 <DockPanel>
                     <ToggleSwitch
@@ -236,7 +237,7 @@
             </StackPanel>
 
         </suki:GlassCard>
-        <suki:GlassCard Padding="25,5,25,5">
+        <suki:GlassCard Classes="ScenicPanel" Padding="25,5,25,5">
             <StackPanel Spacing="8">
                 <DockPanel>
                     <ToggleSwitch
@@ -283,7 +284,7 @@
             </StackPanel>
 
         </suki:GlassCard>
-        <suki:GlassCard Padding="25,5,25,5">
+        <suki:GlassCard Classes="ScenicPanel" Padding="25,5,25,5">
             <StackPanel Spacing="8">
                 <DockPanel>
                     <ToggleSwitch
@@ -330,7 +331,7 @@
             </StackPanel>
 
         </suki:GlassCard>
-        <suki:GlassCard Padding="25,5,25,5">
+        <suki:GlassCard Classes="ScenicPanel" Padding="25,5,25,5">
             <StackPanel Spacing="8">
                 <DockPanel>
                     <ToggleSwitch
@@ -377,7 +378,7 @@
             </StackPanel>
 
         </suki:GlassCard>
-        <suki:GlassCard Padding="25,5,25,5">
+        <suki:GlassCard Classes="ScenicPanel" Padding="25,5,25,5">
             <StackPanel Spacing="8">
                 <DockPanel>
                     <ToggleSwitch
@@ -424,7 +425,7 @@
             </StackPanel>
 
         </suki:GlassCard>
-        <suki:GlassCard Padding="25,5,25,5">
+        <suki:GlassCard Classes="ScenicPanel" Padding="25,5,25,5">
             <StackPanel Spacing="8">
                 <DockPanel>
                     <ToggleSwitch
@@ -484,7 +485,7 @@
             </StackPanel>
 
         </suki:GlassCard>
-        <suki:GlassCard Padding="25,5,25,5">
+        <suki:GlassCard Classes="ScenicPanel" Padding="25,5,25,5">
             <StackPanel Spacing="8">
                 <DockPanel>
                     <ToggleSwitch
@@ -609,7 +610,7 @@
             </StackPanel>
 
         </suki:GlassCard>
-        <suki:GlassCard Padding="25,5,25,5">
+        <suki:GlassCard Classes="ScenicPanel" Padding="25,5,25,5">
             <StackPanel Spacing="8">
                 <DockPanel>
                     <ToggleSwitch
@@ -682,7 +683,7 @@
             </StackPanel>
 
         </suki:GlassCard>
-        <suki:GlassCard Padding="25,5,25,5">
+        <suki:GlassCard Classes="ScenicPanel" Padding="25,5,25,5">
             <StackPanel Spacing="8">
                 <DockPanel>
                     <ToggleSwitch
@@ -715,7 +716,7 @@
                 </StackPanel>
             </StackPanel>
         </suki:GlassCard>
-        <suki:GlassCard Padding="25,5,25,5">
+        <suki:GlassCard Classes="ScenicPanel" Padding="25,5,25,5">
             <StackPanel Spacing="8">
                 <DockPanel>
                     <ToggleSwitch

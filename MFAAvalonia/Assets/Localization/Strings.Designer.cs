@@ -447,6 +447,15 @@ namespace MFAAvalonia.Assets.Localization {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to 无法启动任务“{0}”:请查看任务配置：{1}.
+        /// </summary>
+        public static string TaskStartValidationFailure {
+            get {
+                return ResourceManager.GetString("TaskStartValidationFailure", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   Looks up a localized string similar to 捕获方式.
         /// </summary>
         public static string CaptureModeOption {
@@ -677,6 +686,15 @@ namespace MFAAvalonia.Assets.Localization {
         public static string CopiedToClipboard {
             get {
                 return ResourceManager.GetString("CopiedToClipboard", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to 复制成功.
+        /// </summary>
+        public static string CopySuccess {
+            get {
+                return ResourceManager.GetString("CopySuccess", resourceCulture);
             }
         }
         
@@ -1532,6 +1550,15 @@ namespace MFAAvalonia.Assets.Localization {
         public static string GlobalConfigTip {
             get {
                 return ResourceManager.GetString("GlobalConfigTip", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to 此选项页为实例配置，当前实例：.
+        /// </summary>
+        public static string InstanceConfigTip {
+            get {
+                return ResourceManager.GetString("InstanceConfigTip", resourceCulture);
             }
         }
         

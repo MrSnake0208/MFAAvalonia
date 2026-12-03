@@ -120,6 +120,19 @@ public static partial class Instances
         return ServiceCache.TryGetValue(serviceType, out var lazy) && lazy.IsValueCreated;
     }
 
+    public static bool TryGetResolved<T>(out T? instance) where T : class
+    {
+        var serviceType = typeof(T);
+        if (ServiceCache.TryGetValue(serviceType, out var lazy) && lazy.IsValueCreated)
+        {
+            instance = (T)lazy.Value;
+            return true;
+        }
+
+        instance = null;
+        return false;
+    }
+
     /// <summary>
     /// 从接口类型创建实现类实例（设计时专用）
     /// 规则：去掉接口的"I"前缀，查找同一命名空间下的实现类
@@ -174,6 +187,28 @@ public static partial class Instances
     /// <summary>
     /// 关闭当前应用程序
     /// </summary>
+    private static class ShutdownState
+    {
+        internal static int Requested;
+        internal static int WatchdogStarted;
+    }
+
+    public static void EnsureShutdownWatchdogStarted()
+    {
+        if (Interlocked.Exchange(ref ShutdownState.WatchdogStarted, 1) != 0) return;
+
+        new Thread(() =>
+        {
+            Thread.Sleep(5000);
+            Environment.Exit(0);
+        })
+        {
+            Name = "MFAAvalonia-ShutdownWatchdog",
+            IsBackground = true,
+            Priority = ThreadPriority.BelowNormal
+        }.Start();
+    }
+
     public static void ShutdownApplication()
     {
         ShutdownApplication(false);
@@ -181,16 +216,21 @@ public static partial class Instances
 
     public static void ShutdownApplication(bool forceStop)
     {
-        AppRuntime.ReleaseMutex();
+        var isFirstRequest = Interlocked.Exchange(ref ShutdownState.Requested, 1) == 0;
+        if (isFirstRequest)
+            PersistRuntimeState();
+
         if (forceStop)
         {
+            AppRuntime.ReleaseMutex();
             // 强制退出时，只做最基本的清理，避免卡住
             TryBeforeClosed(true, false);
             Environment.Exit(0);
             return;
         }
-        // 使用异步投递避免从后台线程同步调用UI线程导致死锁
-        // 然后使用 Environment.Exit 确保进程退出
+
+        // 关闭可能先被运行中任务的确认框取消；确认后必须允许再次投递关闭请求。
+        // 看门狗由 RootView.OnClosing 在窗口真正开始关闭时启动。
         DispatcherHelper.PostOnMainThread(() => ApplicationLifetime.Shutdown());
     }
 
@@ -199,6 +239,7 @@ public static partial class Instances
     /// </summary>
     public static void RestartApplication(bool noAutoStart = false, bool forgeStop = false)
     {
+        PersistRuntimeState();
         AppRuntime.ReleaseMutex();
         if (noAutoStart)
             GlobalConfiguration.SetValue(ConfigurationKeys.NoAutoStart, bool.TrueString);
@@ -225,11 +266,32 @@ public static partial class Instances
         }
     }
 
+    public static void PersistRuntimeState()
+    {
+        if (OperatingSystem.IsAndroid())
+            return;
+
+        try
+        {
+            MaaProcessorManager.Instance.PersistCurrentSelection();
+
+            foreach (var processor in MaaProcessor.Processors.ToList())
+            {
+                processor.ViewModel?.PersistConfigurationState();
+            }
+        }
+        catch (Exception ex)
+        {
+            LoggerHelper.Error($"退出前保存运行时状态失败：原因={ex.Message}", ex);
+        }
+    }
+
     /// <summary>
     /// 关闭操作系统（需要管理员权限）
     /// </summary>
     public static void ShutdownSystem()
     {
+        PersistRuntimeState();
         TryBeforeClosed();
         try
         {
@@ -257,6 +319,7 @@ public static partial class Instances
     /// </summary>
     public static void RestartSystem()
     {
+        PersistRuntimeState();
         try
         {
             if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
@@ -332,7 +395,7 @@ public static partial class Instances
     public static string GetExecutablePath()
     {
         // 兼容.NET 5+环境
-        return Environment.ProcessPath ?? Process.GetCurrentProcess().MainModule?.FileName ?? AppContext.BaseDirectory;
+        return Environment.ProcessPath ?? Process.GetCurrentProcess().MainModule?.FileName ?? AppPaths.InstallRoot;
     }
 
     public static void TryBeforeClosed() => TryBeforeClosed(false, true);
@@ -397,9 +460,14 @@ public static partial class Instances
     private static StartSettingsUserControlModel _startSettingsUserControlModel;
     private static AboutUserControl _aboutUserControl;
     private static HotKeySettingsUserControl _hotKeySettingsUserControl;
+
     public static void ReloadConfigurationForSwitch(bool refreshTask = true)
     {
-        _ = ReloadConfigurationForSwitchAsync(refreshTask);
+        var task = ReloadConfigurationForSwitchAsync(refreshTask);
+        task.ContinueWith(t =>
+        {
+            LoggerHelper.Error($"刷新配置失败：原因={t.Exception?.GetBaseException().Message}", t.Exception);
+        }, TaskContinuationOptions.OnlyOnFaulted);
     }
 
     public static async Task ReloadConfigurationForSwitchAsync(bool refreshTask = true)
@@ -407,102 +475,98 @@ public static partial class Instances
         static Task UpdateProgressAsync(double value) =>
             DispatcherHelper.RunOnMainThreadAsync(() =>
             {
-                if (IsResolved<RootViewModel>())
+                if (TryGetResolved<RootViewModel>(out var rootViewModel))
                 {
-                    RootViewModel.SetConfigSwitchProgress(value);
+                    rootViewModel.SetConfigSwitchProgress(value);
                 }
             });
 
         await UpdateProgressAsync(30);
-        await Task.Delay(40);
 
-        await DispatcherHelper.RunOnMainThreadAsync(() =>
+        if (refreshTask || !OperatingSystem.IsAndroid())
         {
-            if (IsResolved<SettingsViewModel>())
+            await DispatcherHelper.RunOnMainThreadAsync(() =>
             {
-                SettingsViewModel.RefreshCurrentConfiguration();
-            }
-        });
-        await UpdateProgressAsync(35);
-        await Task.Delay(30);
-
-                await DispatcherHelper.RunOnMainThreadAsync(() =>
+                ConfigurationManager.ApplyProfilePreferences(() =>
                 {
-                    if (IsResolved<GuiSettingsUserControlModel>())
-                    {
-                        var gui = GuiSettingsUserControlModel;
-                        var theme = SukiUI.SukiTheme.GetInstance();
-        
-                        gui.BackgroundAnimations = ConfigurationManager.Current.GetValue(ConfigurationKeys.BackgroundAnimations, false);
-                        gui.BackgroundTransitions = ConfigurationManager.Current.GetValue(ConfigurationKeys.BackgroundTransitions, false);
-                        gui.BackgroundStyle = ConfigurationManager.Current.GetValue(ConfigurationKeys.BackgroundStyle, SukiUI.Enums.SukiBackgroundStyle.GradientSoft, SukiUI.Enums.SukiBackgroundStyle.GradientSoft,
-                            new Converters.UniversalEnumConverter<SukiUI.Enums.SukiBackgroundStyle>());
-                        gui.ShouldMinimizeToTray = ConfigurationManager.Current.GetValue(ConfigurationKeys.ShouldMinimizeToTray, false);
-                        gui.EnableToastNotification = ConfigurationManager.Current.GetValue(ConfigurationKeys.EnableToastNotification, true);
-                        gui.BackgroundImagePath = ConfigurationManager.Current.GetValue(ConfigurationKeys.BackgroundImagePath, string.Empty);
-                        gui.BackgroundImageOpacity = ConfigurationManager.Current.GetValue(ConfigurationKeys.BackgroundImageOpacity, 0.2);
-                        gui.FontScale = ConfigurationManager.Current.GetValue(ConfigurationKeys.FontScale, FontService.DefaultScale);
-        
-                        gui.CurrentColorTheme = ConfigurationManager.Current.GetValue(ConfigurationKeys.ColorTheme, theme.ColorThemes.First(t => t.DisplayName.Equals("orange", StringComparison.OrdinalIgnoreCase)));
-                        gui.BaseTheme = ConfigurationManager.Current.GetValue(ConfigurationKeys.BaseTheme, Avalonia.Styling.ThemeVariant.Light, new System.Collections.Generic.Dictionary<object, Avalonia.Styling.ThemeVariant>
-                        {
-                            ["Dark"] = Avalonia.Styling.ThemeVariant.Dark,
-                            ["Light"] = Avalonia.Styling.ThemeVariant.Light
-                        });
-        
-                        // 实际应用主题到UI
-                        theme.ChangeBaseTheme(gui.BaseTheme);
-                        theme.ChangeColorTheme(gui.CurrentColorTheme);
-        
-                        var language = ConfigurationManager.Current.GetValue(ConfigurationKeys.CurrentLanguage, LanguageHelper.SupportedLanguages[0].Key, ["zh-CN", "zh-Hant", "en-US"]);
-                        gui.CurrentLanguage = language;
-                        LanguageHelper.ChangeLanguage(language);
-                    }
+                    if (IsResolved<SettingsViewModel>()) SettingsViewModel.RefreshCurrentConfiguration();
+                    LanguageHelper.ApplyConfiguredLanguage();
+                    if (!OperatingSystem.IsAndroid()) FontService.ApplyConfiguredAppearance();
+                    if (IsResolved<GuiSettingsUserControlModel>()) GuiSettingsUserControlModel.ApplyProfilePreferences();
                 });
-        await UpdateProgressAsync(45);
-        await Task.Delay(30);
+            });
+            await UpdateProgressAsync(45);
+        }
 
+        // 实例级配置：ConnectSettings、StartSettings、GameSettings 在实例切换和配置切换时都需要刷新
         await DispatcherHelper.RunOnMainThreadAsync(() =>
         {
             if (IsResolved<ConnectSettingsUserControlModel>())
             {
                 var connect = ConnectSettingsUserControlModel;
-                connect.RememberAdb = ConfigurationManager.CurrentInstance.GetValue(ConfigurationKeys.RememberAdb, true);
-                connect.UseFingerprintMatching = ConfigurationManager.CurrentInstance.GetValue(ConfigurationKeys.UseFingerprintMatching, true);
-                connect.AdbControlScreenCapType = ConfigurationManager.CurrentInstance.GetValue(ConfigurationKeys.AdbControlScreenCapType, MaaFramework.Binding.AdbScreencapMethods.None,
-                    new System.Collections.Generic.List<MaaFramework.Binding.AdbScreencapMethods>
-                    {
-                        MaaFramework.Binding.AdbScreencapMethods.All,
-                        MaaFramework.Binding.AdbScreencapMethods.Default
-                    }, new Converters.UniversalEnumConverter<MaaFramework.Binding.AdbScreencapMethods>());
-                connect.AdbControlInputType = ConfigurationManager.CurrentInstance.GetValue(ConfigurationKeys.AdbControlInputType, MaaFramework.Binding.AdbInputMethods.None, new System.Collections.Generic.List<MaaFramework.Binding.AdbInputMethods>
+                connect.IsSyncing = true;
+                try
                 {
-                    MaaFramework.Binding.AdbInputMethods.All,
-                    MaaFramework.Binding.AdbInputMethods.Default
-                }, new Converters.UniversalEnumConverter<MaaFramework.Binding.AdbInputMethods>());
-                connect.Win32ControlScreenCapType = ConfigurationManager.CurrentInstance.GetValue(ConfigurationKeys.Win32ControlScreenCapType, MaaFramework.Binding.Win32ScreencapMethod.FramePool, MaaFramework.Binding.Win32ScreencapMethod.None,
-                    new Converters.UniversalEnumConverter<MaaFramework.Binding.Win32ScreencapMethod>());
-                connect.Win32ControlMouseType = ConfigurationManager.CurrentInstance.GetValue(ConfigurationKeys.Win32ControlMouseType, MaaFramework.Binding.Win32InputMethod.SendMessage, MaaFramework.Binding.Win32InputMethod.None,
-                    new Converters.UniversalEnumConverter<MaaFramework.Binding.Win32InputMethod>());
-                connect.Win32ControlKeyboardType = ConfigurationManager.CurrentInstance.GetValue(ConfigurationKeys.Win32ControlKeyboardType, MaaFramework.Binding.Win32InputMethod.SendMessage, MaaFramework.Binding.Win32InputMethod.None,
-                    new Converters.UniversalEnumConverter<MaaFramework.Binding.Win32InputMethod>());
-                connect.RetryOnDisconnected = ConfigurationManager.CurrentInstance.GetValue(ConfigurationKeys.RetryOnDisconnected, false);
-                connect.RetryOnDisconnectedWin32 = ConfigurationManager.CurrentInstance.GetValue(ConfigurationKeys.RetryOnDisconnectedWin32, false);
-                connect.AllowAdbRestart = ConfigurationManager.CurrentInstance.GetValue(ConfigurationKeys.AllowAdbRestart, true);
-                connect.AllowAdbHardRestart = ConfigurationManager.CurrentInstance.GetValue(ConfigurationKeys.AllowAdbHardRestart, true);
-                connect.AutoDetectOnConnectionFailed = ConfigurationManager.CurrentInstance.GetValue(ConfigurationKeys.AutoDetectOnConnectionFailed, true);
+                    connect.CurrentControllerType = ConfigurationManager.CurrentInstance.GetValue(ConfigurationKeys.CurrentController,
+                        MaaControllerTypes.Adb, MaaControllerTypes.None,
+                        new Converters.UniversalEnumConverter<MaaControllerTypes>());
+                    connect.RememberAdb = ConfigurationManager.CurrentInstance.GetValue(ConfigurationKeys.RememberAdb, true);
+                    connect.UseFingerprintMatching = ConfigurationManager.CurrentInstance.GetValue(ConfigurationKeys.UseFingerprintMatching, true);
+                    connect.AdbControlScreenCapType = ConfigurationManager.CurrentInstance.GetValue(ConfigurationKeys.AdbControlScreenCapType, MaaFramework.Binding.AdbScreencapMethods.None,
+                        new System.Collections.Generic.List<MaaFramework.Binding.AdbScreencapMethods>
+                        {
+                            MaaFramework.Binding.AdbScreencapMethods.All,
+                            MaaFramework.Binding.AdbScreencapMethods.Default
+                        }, new Converters.UniversalEnumConverter<MaaFramework.Binding.AdbScreencapMethods>());
+                    connect.AdbControlInputType = ConfigurationManager.CurrentInstance.GetValue(ConfigurationKeys.AdbControlInputType, MaaFramework.Binding.AdbInputMethods.None, new System.Collections.Generic.List<MaaFramework.Binding.AdbInputMethods>
+                    {
+                        MaaFramework.Binding.AdbInputMethods.All,
+                        MaaFramework.Binding.AdbInputMethods.Default
+                    }, new Converters.UniversalEnumConverter<MaaFramework.Binding.AdbInputMethods>());
+                    connect.Win32ControlScreenCapType = ConfigurationManager.CurrentInstance.GetValue(ConfigurationKeys.Win32ControlScreenCapType, MaaFramework.Binding.Win32ScreencapMethods.FramePool, MaaFramework.Binding.Win32ScreencapMethods.None,
+                        new Converters.UniversalEnumConverter<MaaFramework.Binding.Win32ScreencapMethods>());
+                    connect.Win32ControlMouseType = ConfigurationManager.CurrentInstance.GetValue(ConfigurationKeys.Win32ControlMouseType, MaaFramework.Binding.Win32InputMethod.SendMessage, MaaFramework.Binding.Win32InputMethod.None,
+                        new Converters.UniversalEnumConverter<MaaFramework.Binding.Win32InputMethod>());
+                    connect.Win32ControlKeyboardType = ConfigurationManager.CurrentInstance.GetValue(ConfigurationKeys.Win32ControlKeyboardType, MaaFramework.Binding.Win32InputMethod.SendMessage, MaaFramework.Binding.Win32InputMethod.None,
+                        new Converters.UniversalEnumConverter<MaaFramework.Binding.Win32InputMethod>());
+                    connect.MacOSControlScreenCapType = ConfigurationManager.CurrentInstance.GetValue(ConfigurationKeys.MacOSControlScreenCapType, MaaFramework.Binding.MacOSScreencapMethod.ScreenCaptureKit,
+                        default(MaaFramework.Binding.MacOSScreencapMethod), new Converters.UniversalEnumConverter<MaaFramework.Binding.MacOSScreencapMethod>());
+                    connect.MacOSControlInputType = ConfigurationManager.CurrentInstance.GetValue(ConfigurationKeys.MacOSControlInputType, MaaFramework.Binding.MacOSInputMethod.GlobalEvent,
+                        default(MaaFramework.Binding.MacOSInputMethod), new Converters.UniversalEnumConverter<MaaFramework.Binding.MacOSInputMethod>());
+                    connect.GamepadControlScreenCapType = ConfigurationManager.CurrentInstance.GetValue(ConfigurationKeys.GamepadControlScreenCapType, MaaFramework.Binding.Win32ScreencapMethods.FramePool,
+                        MaaFramework.Binding.Win32ScreencapMethods.None, new Converters.UniversalEnumConverter<MaaFramework.Binding.Win32ScreencapMethods>());
+                    connect.GamepadType = ConfigurationManager.CurrentInstance.GetValue(ConfigurationKeys.GamepadType, MaaFramework.Binding.GamepadType.Xbox360,
+                        default(MaaFramework.Binding.GamepadType), new Converters.UniversalEnumConverter<MaaFramework.Binding.GamepadType>());
+                    connect.RetryOnDisconnected = ConfigurationManager.CurrentInstance.GetValue(ConfigurationKeys.RetryOnDisconnected, false);
+                    connect.RetryOnDisconnectedWin32 = ConfigurationManager.CurrentInstance.GetValue(ConfigurationKeys.RetryOnDisconnectedWin32, false);
+                    connect.AllowAdbRestart = ConfigurationManager.CurrentInstance.GetValue(ConfigurationKeys.AllowAdbRestart, true);
+                    connect.AllowAdbHardRestart = ConfigurationManager.CurrentInstance.GetValue(ConfigurationKeys.AllowAdbHardRestart, true);
+                    connect.AutoDetectOnConnectionFailed = ConfigurationManager.CurrentInstance.GetValue(ConfigurationKeys.AutoDetectOnConnectionFailed, true);
+                    connect.AutoConnectAfterRefresh = ConfigurationManager.CurrentInstance.GetValue(ConfigurationKeys.AutoConnectAfterRefresh, true);
+                }
+                finally
+                {
+                    connect.IsSyncing = false;
+                }
             }
 
             if (IsResolved<StartSettingsUserControlModel>())
             {
                 var start = StartSettingsUserControlModel;
-                start.AutoMinimize = ConfigurationManager.Current.GetValue(ConfigurationKeys.AutoMinimize, false);
-                start.AutoHide = ConfigurationManager.Current.GetValue(ConfigurationKeys.AutoHide, false);
+                ConfigurationManager.ApplyProfilePreferences(() =>
+                {
+                    start.AutoMinimize = ConfigurationManager.Current.GetValue(ConfigurationKeys.AutoMinimize, false);
+                    start.AutoHide = ConfigurationManager.Current.GetValue(ConfigurationKeys.AutoHide, false);
+                });
                 start.SoftwarePath = ConfigurationManager.CurrentInstance.GetValue(ConfigurationKeys.SoftwarePath, string.Empty);
                 start.EmulatorConfig = ConfigurationManager.CurrentInstance.GetValue(ConfigurationKeys.EmulatorConfig, string.Empty);
                 start.WaitSoftwareTime = ConfigurationManager.CurrentInstance.GetValue(ConfigurationKeys.WaitSoftwareTime, 60.0);
                 start.BeforeTask = ConfigurationManager.CurrentInstance.GetValue(ConfigurationKeys.BeforeTask, "None");
-                start.AfterTask = ConfigurationManager.CurrentInstance.GetValue(ConfigurationKeys.AfterTask, "None");
+                start.RefreshAfterTask();
+                start.GlobalStartEnabled = GlobalConfiguration.GetValue(
+                    ConfigurationKeys.GlobalStartEnabled,
+                    bool.FalseString) == bool.TrueString;
+                start.RefreshGlobalStartInstancesCommand.Execute(null);
             }
 
             if (IsResolved<GameSettingsUserControlModel>())
@@ -514,91 +578,90 @@ public static partial class Instances
             }
         });
         await UpdateProgressAsync(60);
-        await Task.Delay(30);
 
+        if (refreshTask || !OperatingSystem.IsAndroid())
+        {
+            await DispatcherHelper.RunOnMainThreadAsync(() => ConfigurationManager.ApplyProfilePreferences(() =>
+            {
+                if (IsResolved<PerformanceUserControlModel>()) PerformanceUserControlModel.ApplyProfilePreferences();
+
+                if (IsResolved<ExternalNotificationSettingsUserControlModel>())
+                {
+                    var external = ExternalNotificationSettingsUserControlModel;
+                    ExternalNotificationSettingsUserControlModel.EnabledExternalNotificationProviderList.Clear();
+                    var enabled = ConfigurationManager.Current.GetValue(ConfigurationKeys.ExternalNotificationEnabled, string.Empty)
+                        .Split(',', StringSplitOptions.RemoveEmptyEntries);
+                    ExternalNotificationSettingsUserControlModel.EnabledExternalNotificationProviderList.AddRange(enabled);
+                    external.UpdateExternalNotificationProvider();
+                    external.EnabledExternalNotificationProviderCount = ExternalNotificationSettingsUserControlModel.EnabledExternalNotificationProviderList.Count;
+
+                    external.DingTalkToken = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationDingTalkToken, string.Empty);
+                    external.DingTalkSecret = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationDingTalkSecret, string.Empty);
+                    external.EmailAccount = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationEmailAccount, string.Empty);
+                    external.EmailSecret = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationEmailSecret, string.Empty);
+                    external.LarkWebhookUrl = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationLarkWebhookUrl, string.Empty);
+                    external.LarkId = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationLarkID, string.Empty);
+                    external.LarkToken = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationLarkToken, string.Empty);
+                    external.WxPusherToken = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationWxPusherToken, string.Empty);
+                    external.WxPusherUid = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationWxPusherUID, string.Empty);
+                    external.TelegramBotToken = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationTelegramBotToken, string.Empty);
+                    external.TelegramChatId = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationTelegramChatId, string.Empty);
+                    external.DiscordBotToken = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationDiscordBotToken, string.Empty);
+                    external.DiscordChannelId = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationDiscordChannelId, string.Empty);
+                    external.DiscordWebhookUrl = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationDiscordWebhookUrl, string.Empty);
+                    external.DiscordWebhookName = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationDiscordWebhookName, string.Empty);
+                    external.SmtpServer = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationSmtpServer, string.Empty);
+                    external.SmtpPort = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationSmtpPort, string.Empty);
+                    external.SmtpUser = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationSmtpUser, string.Empty);
+                    external.SmtpPassword = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationSmtpPassword, string.Empty);
+                    external.SmtpFrom = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationSmtpFrom, string.Empty);
+                    external.SmtpTo = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationSmtpTo, string.Empty);
+                    external.SmtpUseSsl = ConfigurationManager.Current.GetValue(ConfigurationKeys.ExternalNotificationSmtpUseSsl, false);
+                    external.SmtpRequireAuthentication = ConfigurationManager.Current.GetValue(ConfigurationKeys.ExternalNotificationSmtpRequiresAuthentication, false);
+                    external.QmsgServer = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationQmsgServer, string.Empty);
+                    external.QmsgKey = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationQmsgKey, string.Empty);
+                    external.QmsgUser = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationQmsgUser, string.Empty);
+                    external.QmsgBot = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationQmsgBot, string.Empty);
+                    external.OnebotServer = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationOneBotServer, string.Empty);
+                    external.OnebotKey = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationOneBotKey, string.Empty);
+                    external.OnebotUser = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationOneBotUser, string.Empty);
+                    external.ServerChanSendKey = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationServerChanKey, string.Empty);
+                    external.CustomWebhookUrl = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationCustomWebhookUrl, string.Empty);
+                    external.CustomWebhookContentType = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationCustomWebhookContentType, "application/json");
+                    external.CustomWebhookPayloadTemplate = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationCustomWebhookPayloadTemplate, "{\"message\": \"{message}\"}");
+                    external.EnabledCustom = ConfigurationManager.Current.GetValue(ConfigurationKeys.ExternalNotificationEnableCustomMessage, false);
+                    external.CustomSuccessText = ConfigurationManager.Current.GetValue(ConfigurationKeys.ExternalNotificationCustomSuccessText, string.Empty);
+                    external.CustomFailureText = ConfigurationManager.Current.GetValue(ConfigurationKeys.ExternalNotificationCustomFailureText, string.Empty);
+                }
+
+                if (IsResolved<VersionUpdateSettingsUserControlModel>())
+                {
+                    var version = VersionUpdateSettingsUserControlModel;
+                    version.DownloadSourceIndex = ConfigurationManager.Current.GetValue(ConfigurationKeys.DownloadSourceIndex, 1);
+                    version.UIUpdateChannelIndex = ConfigurationManager.Current.GetValue(ConfigurationKeys.UIUpdateChannelIndex, 2);
+                    version.ResourceUpdateChannelIndex = ConfigurationManager.Current.GetValue(ConfigurationKeys.ResourceUpdateChannelIndex, 2);
+                    version.GitHubToken = SimpleEncryptionHelper.Decrypt(ConfigurationManager.Current.GetValue(ConfigurationKeys.GitHubToken, string.Empty));
+                    version.CdkPassword = SimpleEncryptionHelper.Decrypt(ConfigurationManager.Current.GetValue(ConfigurationKeys.DownloadCDK, string.Empty));
+                    version.EnableCheckVersion = ConfigurationManager.Current.GetValue(ConfigurationKeys.EnableCheckVersion, true);
+                    version.EnableAutoUpdateResource = ConfigurationManager.Current.GetValue(ConfigurationKeys.EnableAutoUpdateResource, false);
+                    version.EnableAutoUpdateMFA = ConfigurationManager.Current.GetValue(ConfigurationKeys.EnableAutoUpdateMFA, false);
+                    version.ProxyAddress = ConfigurationManager.Current.GetValue(ConfigurationKeys.ProxyAddress, string.Empty);
+                    version.ProxyType = ConfigurationManager.Current.GetValue(ConfigurationKeys.ProxyType, VersionUpdateSettingsUserControlModel.UpdateProxyType.Http, VersionUpdateSettingsUserControlModel.UpdateProxyType.Http,
+                        new Converters.UniversalEnumConverter<VersionUpdateSettingsUserControlModel.UpdateProxyType>());
+                    version.RefreshDebugActionsVisibility();
+                }
+            }));
+        }
+
+        // TimerSettings 需要在两种场景下都刷新（实例列表可能变化）
         await DispatcherHelper.RunOnMainThreadAsync(() =>
         {
-            if (IsResolved<PerformanceUserControlModel>())
-            {
-                var performance = PerformanceUserControlModel;
-                performance.UseDirectML = ConfigurationManager.Current.GetValue(ConfigurationKeys.UseDirectML, false);
-                performance.GpuIndex = ConfigurationManager.Current.GetValue(ConfigurationKeys.GPUOption, 0);
-            }
-
-            if (IsResolved<ExternalNotificationSettingsUserControlModel>())
-            {
-                var external = ExternalNotificationSettingsUserControlModel;
-                ExternalNotificationSettingsUserControlModel.EnabledExternalNotificationProviderList.Clear();
-                var enabled = ConfigurationManager.Current.GetValue(ConfigurationKeys.ExternalNotificationEnabled, string.Empty)
-                    .Split(',', StringSplitOptions.RemoveEmptyEntries);
-                ExternalNotificationSettingsUserControlModel.EnabledExternalNotificationProviderList.AddRange(enabled);
-                external.UpdateExternalNotificationProvider();
-                external.EnabledExternalNotificationProviderCount = ExternalNotificationSettingsUserControlModel.EnabledExternalNotificationProviderList.Count;
-
-                external.DingTalkToken = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationDingTalkToken, string.Empty);
-                external.DingTalkSecret = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationDingTalkSecret, string.Empty);
-                external.EmailAccount = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationEmailAccount, string.Empty);
-                external.EmailSecret = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationEmailSecret, string.Empty);
-                external.LarkWebhookUrl = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationLarkWebhookUrl, string.Empty);
-                external.LarkId = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationLarkID, string.Empty);
-                external.LarkToken = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationLarkToken, string.Empty);
-                external.WxPusherToken = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationWxPusherToken, string.Empty);
-                external.WxPusherUid = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationWxPusherUID, string.Empty);
-                external.TelegramBotToken = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationTelegramBotToken, string.Empty);
-                external.TelegramChatId = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationTelegramChatId, string.Empty);
-                external.DiscordBotToken = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationDiscordBotToken, string.Empty);
-                external.DiscordChannelId = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationDiscordChannelId, string.Empty);
-                external.DiscordWebhookUrl = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationDiscordWebhookUrl, string.Empty);
-                external.DiscordWebhookName = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationDiscordWebhookName, string.Empty);
-                external.SmtpServer = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationSmtpServer, string.Empty);
-                external.SmtpPort = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationSmtpPort, string.Empty);
-                external.SmtpUser = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationSmtpUser, string.Empty);
-                external.SmtpPassword = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationSmtpPassword, string.Empty);
-                external.SmtpFrom = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationSmtpFrom, string.Empty);
-                external.SmtpTo = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationSmtpTo, string.Empty);
-                external.SmtpUseSsl = ConfigurationManager.Current.GetValue(ConfigurationKeys.ExternalNotificationSmtpUseSsl, false);
-                external.SmtpRequireAuthentication = ConfigurationManager.Current.GetValue(ConfigurationKeys.ExternalNotificationSmtpRequiresAuthentication, false);
-                external.QmsgServer = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationQmsgServer, string.Empty);
-                external.QmsgKey = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationQmsgKey, string.Empty);
-                external.QmsgUser = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationQmsgUser, string.Empty);
-                external.QmsgBot = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationQmsgBot, string.Empty);
-                external.OnebotServer = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationOneBotServer, string.Empty);
-                external.OnebotKey = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationOneBotKey, string.Empty);
-                external.OnebotUser = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationOneBotUser, string.Empty);
-                external.ServerChanSendKey = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationServerChanKey, string.Empty);
-                external.CustomWebhookUrl = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationCustomWebhookUrl, string.Empty);
-                external.CustomWebhookContentType = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationCustomWebhookContentType, "application/json");
-                external.CustomWebhookPayloadTemplate = ConfigurationManager.Current.GetDecrypt(ConfigurationKeys.ExternalNotificationCustomWebhookPayloadTemplate, "{\"message\": \"{message}\"}");
-            }
-
             if (IsResolved<TimerSettingsUserControlModel>())
             {
-                var timer = TimerSettingsUserControlModel;
-                var activeTaskVM = InstanceTabBarViewModel.ActiveTab?.TaskQueueViewModel;
-                if (activeTaskVM != null)
-                {
-                    timer.UpdateCurrentInstance(activeTaskVM.TimerModel);
-                }
-            }
-
-            if (IsResolved<VersionUpdateSettingsUserControlModel>())
-            {
-                var version = VersionUpdateSettingsUserControlModel;
-                version.DownloadSourceIndex = ConfigurationManager.Current.GetValue(ConfigurationKeys.DownloadSourceIndex, 1);
-                version.UIUpdateChannelIndex = ConfigurationManager.Current.GetValue(ConfigurationKeys.UIUpdateChannelIndex, 2);
-                version.ResourceUpdateChannelIndex = ConfigurationManager.Current.GetValue(ConfigurationKeys.ResourceUpdateChannelIndex, 2);
-                version.GitHubToken = SimpleEncryptionHelper.Decrypt(ConfigurationManager.Current.GetValue(ConfigurationKeys.GitHubToken, string.Empty));
-                version.CdkPassword = SimpleEncryptionHelper.Decrypt(ConfigurationManager.Current.GetValue(ConfigurationKeys.DownloadCDK, string.Empty));
-                version.EnableCheckVersion = ConfigurationManager.Current.GetValue(ConfigurationKeys.EnableCheckVersion, true);
-                version.EnableAutoUpdateResource = ConfigurationManager.Current.GetValue(ConfigurationKeys.EnableAutoUpdateResource, false);
-                version.EnableAutoUpdateMFA = ConfigurationManager.Current.GetValue(ConfigurationKeys.EnableAutoUpdateMFA, false);
-                version.ProxyAddress = ConfigurationManager.Current.GetValue(ConfigurationKeys.ProxyAddress, string.Empty);
-                version.ProxyType = ConfigurationManager.Current.GetValue(ConfigurationKeys.ProxyType, VersionUpdateSettingsUserControlModel.UpdateProxyType.Http, VersionUpdateSettingsUserControlModel.UpdateProxyType.Http,
-                    new Converters.UniversalEnumConverter<VersionUpdateSettingsUserControlModel.UpdateProxyType>());
+                TimerSettingsUserControlModel.RefreshInstances();
             }
         });
         await UpdateProgressAsync(72);
-        await Task.Delay(30);
 
         if (refreshTask)
         {
@@ -608,17 +671,15 @@ public static partial class Instances
                 if (task == null) return;
 
                 task.CurrentConfiguration = ConfigurationManager.GetCurrentConfiguration();
-                task.TaskItemViewModels.Clear();
+                task.TaskItemViewModels = new();
                 task.CurrentController = ConfigurationManager.CurrentInstance.GetValue(ConfigurationKeys.CurrentController, MaaControllerTypes.Adb, MaaControllerTypes.None,
                     new Converters.UniversalEnumConverter<MaaControllerTypes>());
                 task.EnableLiveView = ConfigurationManager.CurrentInstance.GetValue(ConfigurationKeys.EnableLiveView, true);
                 task.LiveViewRefreshRate = ConfigurationManager.CurrentInstance.GetValue(ConfigurationKeys.LiveViewRefreshRate, 30.0);
             });
             await UpdateProgressAsync(80);
-            await Task.Delay(30);
 
             await UpdateProgressAsync(85);
-            await Task.Delay(40);
 
             await DispatcherHelper.RunOnMainThreadAsync(() =>
             {
@@ -653,15 +714,8 @@ public static partial class Instances
                 }
 
                 task.Processor.SetTasker();
-                task.RequestLayoutReload();
             });
         }
         await UpdateProgressAsync(95);
-        await Task.Delay(40);
-
-        if (IsResolved<RootViewModel>())
-        {
-            RootViewModel.RefreshConfigReadOnly();
-        }
     }
 }

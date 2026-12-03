@@ -1,5 +1,6 @@
-﻿using Avalonia;
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
 using Avalonia.Data;
 using Avalonia.Data.Converters;
@@ -28,13 +29,18 @@ using FontWeight = Avalonia.Media.FontWeight;
 using HorizontalAlignment = Avalonia.Layout.HorizontalAlignment;
 using VerticalAlignment = Avalonia.Layout.VerticalAlignment;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Avalonia.Xaml.Interactivity;
 using Lang.Avalonia.MarkupExtensions;
 using MaaFramework.Binding;
 using MFAAvalonia.Views.Windows;
+using MFAAvalonia.Views.UserControls.Settings;
 using Newtonsoft.Json.Linq;
 using SukiUI.Dialogs;
+using SukiUI.Controls;
+using SukiUI.Extensions;
 using System.Threading.Tasks;
+using System.Collections.Specialized;
 
 namespace MFAAvalonia.Views.Pages;
 
@@ -42,6 +48,7 @@ public partial class TaskQueueView : UserControl
 {
     // 动画持续时间
     private static readonly TimeSpan AnimationDuration = TimeSpan.FromMilliseconds(250);
+    private DragItemViewModel? _lastTaskMenuItem;
 
     private const double TopToolbarCompactWidthThreshold = 980;
     private bool _isTopToolbarCompact;
@@ -55,12 +62,43 @@ public partial class TaskQueueView : UserControl
         DataContextChanged += OnDataContextChanged;
     }
 
+    private void ConnectionStatusButton_OnClick(object? sender, RoutedEventArgs e)
+    {
+        NavigateToConnectSettings();
+    }
+
+    private void NavigateToConnectSettings()
+    {
+        var topLevel = Instances.TopLevel;
+        if (topLevel == null)
+        {
+            return;
+        }
+
+        var sideMenu = topLevel.GetVisualDescendants().OfType<SukiSideMenu>().FirstOrDefault();
+        var settingsItem = sideMenu?.FooterMenuItems?.OfType<SukiSideMenuItem>().FirstOrDefault();
+        if (settingsItem != null && sideMenu != null)
+        {
+            sideMenu.SelectedItem = settingsItem;
+        }
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            var connectSettings = topLevel.GetVisualDescendants().OfType<ConnectSettingsUserControl>().FirstOrDefault();
+            connectSettings?.BringIntoView();
+            connectSettings?.Focus();
+        }, DispatcherPriority.Loaded);
+    }
+
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
         UpdateViewModelSubscription(DataContext as TaskQueueViewModel);
+        TaskQueueDashboardGrid?.ReloadLayoutFromConfig();
+        ApplyLiveViewCardState();
     }
 
     private TaskQueueViewModel? _subscribedViewModel;
+    private INotifyCollectionChanged? _subscribedTaskItems;
 
     private void UpdateViewModelSubscription(TaskQueueViewModel? newVm)
     {
@@ -68,8 +106,10 @@ public partial class TaskQueueView : UserControl
         {
             _subscribedViewModel.PropertyChanged -= OnTaskQueueViewModelPropertyChanged;
             _subscribedViewModel.SetOptionRequested -= OnSetOptionRequested;
-            _subscribedViewModel.LayoutReloadRequested -= OnLayoutReloadRequested;
         }
+        if (_subscribedTaskItems != null)
+            _subscribedTaskItems.CollectionChanged -= OnTaskItemsCollectionChanged;
+        _subscribedTaskItems = null;
 
         _subscribedViewModel = newVm;
 
@@ -77,27 +117,25 @@ public partial class TaskQueueView : UserControl
         {
             _subscribedViewModel.PropertyChanged += OnTaskQueueViewModelPropertyChanged;
             _subscribedViewModel.SetOptionRequested += OnSetOptionRequested;
-            _subscribedViewModel.LayoutReloadRequested += OnLayoutReloadRequested;
+            _subscribedTaskItems = _subscribedViewModel.TaskItemViewModels;
+            _subscribedTaskItems.CollectionChanged += OnTaskItemsCollectionChanged;
+            Dispatcher.UIThread.Post(ClearUnsupportedSelection, DispatcherPriority.Background);
+            Dispatcher.UIThread.Post(ApplyLiveViewCardState, DispatcherPriority.Background);
         }
-
         UpdateInlineResourceOptions();
     }
 
     private void UpdateInlineResourceOptions()
     {
         InlineResourceOptionsPanel.Children.Clear();
-        if (_subscribedViewModel is { CurrentResourceOptions: { Count: > 0 } options } vm)
-        {
-            var resourceName = vm.CurrentResource;
-            new TaskOptionGenerator(vm, SaveConfiguration).GenerateInlineResourceOptions(InlineResourceOptionsPanel, options,
-                option => vm.SaveResourceOptionConfiguration(resourceName, options, option));
-        }
+        if (_subscribedViewModel is { CurrentResourceOptionRow: { } row } vm)
+            new TaskOptionGenerator(vm, SaveConfiguration).GenerateInlineResourceOptions(InlineResourceOptionsPanel, row);
         InlineResourceOptionsPanel.IsVisible = InlineResourceOptionsPanel.Children.Count > 0;
     }
 
-    private void OnLayoutReloadRequested()
+    private void OnTaskItemsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        TaskQueueDashboardGrid?.ReloadLayoutFromConfig();
+        Dispatcher.UIThread.Post(ClearUnsupportedSelection, DispatcherPriority.Background);
     }
 
 // private void UpdateDeviceSelectorLayout()
@@ -151,7 +189,66 @@ public partial class TaskQueueView : UserControl
     {
         if (sender is ListBox { SelectedItem: DragItemViewModel itemViewModel })
         {
+            if (!itemViewModel.IsTaskSupported)
+            {
+                itemViewModel.EnableSetting = false;
+                Dispatcher.UIThread.Post(ClearUnsupportedSelection, DispatcherPriority.Background);
+                return;
+            }
+
             itemViewModel.EnableSetting = true;
+        }
+    }
+
+    private void ClearUnsupportedSelection()
+    {
+        UpdateTaskItemContainerVisibility();
+
+        if (DataContext is not TaskQueueViewModel vm || TaskListBox == null)
+        {
+            return;
+        }
+
+        if (TaskListBox.SelectedItem is not DragItemViewModel selectedItem)
+        {
+            var initialItem = vm.TaskItemViewModels.FirstOrDefault(item => item.EnableSetting && (item.IsResourceOptionItem || item.IsTaskSupported))
+                ?? vm.TaskItemViewModels.FirstOrDefault(item => item.IsTaskSupported);
+            if (initialItem != null)
+            {
+                TaskListBox.SelectedItem = initialItem;
+                initialItem.EnableSetting = true;
+            }
+            return;
+        }
+
+        if (selectedItem.IsTaskSupported)
+        {
+            return;
+        }
+
+        selectedItem.EnableSetting = false;
+
+        var fallbackItem = vm.TaskItemViewModels
+            .FirstOrDefault(item => item.IsTaskSupported);
+
+        TaskListBox.SelectedItem = fallbackItem;
+
+        if (fallbackItem != null)
+        {
+            fallbackItem.EnableSetting = true;
+        }
+    }
+
+    private void UpdateTaskItemContainerVisibility()
+    {
+        if (TaskListBox == null)
+        {
+            return;
+        }
+
+        foreach (var container in TaskListBox.GetVisualDescendants().OfType<ListBoxItem>())
+        {
+            container.IsVisible = container.DataContext is not DragItemViewModel item || item.IsTaskVisible;
         }
     }
 
@@ -257,8 +354,10 @@ public partial class TaskQueueView : UserControl
         var output = source.Clone();
         if (output.InterfaceItem?.Option != null)
         {
-            output.InterfaceItem.Option.ForEach(option => TaskLoader.SetDefaultOptionValue(MaaProcessor.Interface, option));
+            output.InterfaceItem.Option.ForEach(option => TaskLoader.PrepareOption(MaaProcessor.Interface, option));
         }
+        output.OwnerViewModel = vm;
+        vm.RefreshTaskSupportForCurrentContext(output);
 
         var insertIndex = vm.TaskItemViewModels.Count;
         if (selectedItem != null)
@@ -270,10 +369,29 @@ public partial class TaskQueueView : UserControl
             }
         }
 
-        vm.TaskItemViewModels.Insert(insertIndex, output);
-        ConfigurationManager.CurrentInstance.SetValue(ConfigurationKeys.TaskItems, vm.TaskItemViewModels.ToList().Select(model => model.InterfaceItem));
+        var candidate = vm.TaskItemViewModels.ToList();
+        candidate.Insert(insertIndex, output);
+        if (!vm.TryApplyTaskEdit(candidate)) return;
         listBox.SelectedItem = output;
         ToastHelper.Info(LangKeys.Tip.ToLocalization(), LangKeys.TaskAddedToast.ToLocalizationFormatted(false, output.Name));
+    }
+
+    private void CopyTask(object? sender, RoutedEventArgs e)
+    {
+        var menuItem = sender as MenuItem;
+        if (menuItem?.DataContext is DragItemViewModel taskItemViewModel)
+        {
+            CopyTaskToClipboard(taskItemViewModel);
+        }
+    }
+
+    private void PasteTask(object? sender, RoutedEventArgs e)
+    {
+        var menuItem = sender as MenuItem;
+        if (menuItem?.DataContext is DragItemViewModel taskItemViewModel)
+        {
+            _ = PasteTaskFromClipboardAsync(TaskListBox, taskItemViewModel);
+        }
     }
 
     private void Delete(object? sender, RoutedEventArgs e)
@@ -308,13 +426,12 @@ public partial class TaskQueueView : UserControl
                 interfaceItem.Remark,
                 (displayNameOverride, remark) =>
                 {
-                    interfaceItem.DisplayNameOverride = string.IsNullOrWhiteSpace(displayNameOverride) ? null : displayNameOverride;
-                    interfaceItem.Remark = string.IsNullOrWhiteSpace(remark) ? null : remark;
-                    taskItemViewModel.RefreshDisplayName();
-
-                    ConfigurationManager.CurrentInstance.SetValue(ConfigurationKeys.TaskItems,
-                        vm.TaskItemViewModels.Where(m => !m.IsResourceOptionItem)
-                            .Select(model => model.InterfaceItem));
+                    var edited = taskItemViewModel.Clone();
+                    edited.CopyRuntimeStateFrom(taskItemViewModel);
+                    edited.InterfaceItem!.DisplayNameOverride = string.IsNullOrWhiteSpace(displayNameOverride) ? null : displayNameOverride;
+                    edited.InterfaceItem.Remark = string.IsNullOrWhiteSpace(remark) ? null : remark;
+                    edited.RefreshDisplayName();
+                    vm.TryApplyTaskEdit(vm.TaskItemViewModels.Select(item => ReferenceEquals(item, taskItemViewModel) ? edited : item));
                 }))
             .TryShow();
     }
@@ -339,9 +456,11 @@ public partial class TaskQueueView : UserControl
         }
 
         var deletedName = taskItemViewModel.Name;
-        vm.TaskItemViewModels.RemoveAt(index);
+        var candidate = vm.TaskItemViewModels.ToList();
+        candidate.RemoveAt(index);
+        if (!vm.TryApplyTaskEdit(candidate, deletedName: taskItemViewModel.InterfaceItem?.Name)) return;
         this.SetOption(taskItemViewModel, false);
-        ConfigurationManager.CurrentInstance.SetValue(ConfigurationKeys.TaskItems, vm.TaskItemViewModels.ToList().Select(model => model.InterfaceItem));
+
         vm.ShowSettings = false;
         ToastHelper.Info(LangKeys.Tip.ToLocalization(), LangKeys.TaskDeletedToast.ToLocalizationFormatted(false, deletedName));
     }
@@ -351,7 +470,9 @@ public partial class TaskQueueView : UserControl
         var menuItem = sender as MenuItem;
         if (menuItem?.DataContext is DragItemViewModel taskItemViewModel && DataContext is TaskQueueViewModel vm)
         {
-            vm.Processor.Start([taskItemViewModel]);
+            if (taskItemViewModel.IsResourceOptionItem)
+                return;
+            vm.Processor.Start([taskItemViewModel], ignoreCheckedState: true);
         }
     }
 
@@ -361,6 +482,8 @@ public partial class TaskQueueView : UserControl
         // 空值保护 + 类型校验
         if (menuItem?.DataContext is DragItemViewModel currentTaskViewModel && DataContext is TaskQueueViewModel vm)
         {
+            if (currentTaskViewModel.IsResourceOptionItem)
+                return;
             // 避免任务列表为 null 的异常
             if (vm.TaskItemViewModels.Count == 0)
                 return;
@@ -371,34 +494,97 @@ public partial class TaskQueueView : UserControl
             if (currentTaskIndex < 0)
                 return;
 
-            // 筛选：从当前任务开始，往后所有 IsChecked = true 且支持当前资源包的任务
+            var currentTask = vm.TaskItemViewModels[currentTaskIndex];
+
+            // 当前任务始终执行；后续任务仍然要求已勾选且支持当前资源包/控制器。
             var tasksToRun = vm.TaskItemViewModels
-                .Skip(currentTaskIndex) // 跳过当前任务之前的所有项
-                .Where(task => task.IsChecked && task.IsTaskSupported) // 只保留已勾选且支持当前资源包/控制器的任务
+                .Skip(currentTaskIndex)
+                .Where(task => (ReferenceEquals(task, currentTask) || task.IsChecked) && task.IsTaskSupported)
                 .ToList(); // 转为列表（避免枚举多次）
 
             // 有需要运行的任务才调用 Start（避免空集合无效调用）
             if (tasksToRun.Any())
             {
-                vm.Processor.Start(tasksToRun);
+                vm.Processor.Start(tasksToRun, ignoreCheckedState: true);
             }
         }
     }
 
-    private void OpenInstanceMenu(object? sender, RoutedEventArgs e)
+    private void TaskMenu_OnOpening(object? sender, CancelEventArgs e)
+    {
+        if (sender is not ContextMenu menu)
+            return;
+
+        // ContextMenu 作为 StaticResource 会复用，DataContext 可能滞后。
+        // 从 PlacementTarget 向上找真实的 DragItemViewModel。
+        var currentItem = _lastTaskMenuItem
+                          ?? ResolveTaskItemFromPlacementTarget(menu.PlacementTarget)
+                          ?? menu.DataContext as DragItemViewModel;
+        menu.DataContext = currentItem;
+        ApplyTaskMenuEnabledStates(menu, currentItem);
+    }
+
+    private static DragItemViewModel? ResolveTaskItemFromPlacementTarget(Control? placementTarget)
+    {
+        if (placementTarget?.DataContext is DragItemViewModel vm)
+            return vm;
+
+        var current = placementTarget as Visual;
+        while (current != null)
+        {
+            if (current is StyledElement { DataContext: DragItemViewModel itemVm })
+                return itemVm;
+
+            current = current.GetVisualParent();
+        }
+
+        return null;
+    }
+
+    private void TaskItem_OnContextRequested(object? sender, ContextRequestedEventArgs e)
     {
         if (sender is not Control control)
-        {
             return;
-        }
 
-        var menu = control.ContextMenu;
-        if (menu == null)
-        {
+        if (control.ContextMenu is not ContextMenu menu)
             return;
-        }
 
-        menu.Open(control);
+        var currentItem = control.DataContext as DragItemViewModel;
+        _lastTaskMenuItem = currentItem;
+        menu.DataContext = currentItem;
+        ApplyTaskMenuEnabledStates(menu, currentItem);
+    }
+
+    private void TaskItem_OnPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (sender is not Control control)
+            return;
+
+        var point = e.GetCurrentPoint(control);
+        if (!point.Properties.IsRightButtonPressed)
+            return;
+
+        _lastTaskMenuItem = control.DataContext as DragItemViewModel;
+    }
+
+    private static void ApplyTaskMenuEnabledStates(ContextMenu menu, DragItemViewModel? currentItem)
+    {
+        var isResourceOptionItem = currentItem?.IsResourceOptionItem == true;
+        var canRunNow = !isResourceOptionItem && Instances.RootViewModel.Idle;
+        var canEdit = !isResourceOptionItem;
+
+        // 仅统计 MenuItem（不包含 Separator），顺序固定：
+        // 0 单独运行, 1 运行当前及后续勾选, 2 复制, 3 粘贴, 4 备注, 5 删除
+        var items = menu.Items?.OfType<MenuItem>().ToList();
+        if (items is not { Count: >= 6 })
+            return;
+
+        items[0].IsEnabled = canRunNow;
+        items[1].IsEnabled = canRunNow;
+        items[2].IsEnabled = canEdit;
+        items[3].IsEnabled = canEdit;
+        items[4].IsEnabled = canEdit;
+        items[5].IsEnabled = canEdit;
     }
 
     #endregion
@@ -481,7 +667,7 @@ public partial class TaskQueueView : UserControl
         }
         // 资源设置项使用特殊的缓存键
         var cacheKey = dragItem.IsResourceOptionItem
-            ? $"ResourceOption_{dragItem.ResourceItem?.Name}_{dragItem.ResourceOptions?.GetHashCode()}"
+            ? $"ResourceOption_{dragItem.ResourceItem?.Name}_{dragItem.ResourceItem?.GetHashCode()}"
             : $"{dragItem.Name}_{dragItem.InterfaceItem?.Entry}_{dragItem.InterfaceItem?.GetHashCode()}";
 
         if (!value)
@@ -491,18 +677,20 @@ public partial class TaskQueueView : UserControl
         }
 
         HideAllPanels();
+        InvalidatePanelCache(cacheKey);
         var juggle = dragItem.InterfaceItem is { Advanced: { Count: > 0 }, Option: { Count: > 0 } };
         vm.ShowSettings = juggle;
         // 处理资源设置项的选项
         if (dragItem.IsResourceOptionItem)
         {
-            if (dragItem.ResourceItem?.Name is { } resourceName && dragItem.ResourceOptions is { Count: > 0 } options)
+            var hasOptions = dragItem.ResourceItem?.SelectOptions != null && dragItem.ResourceItem.SelectOptions.Count > 0;
+            if (hasOptions)
             {
                 var newPanel = CommonPanelCache.GetOrAdd(cacheKey, key =>
                 {
                     var p = new StackPanel();
-                    new TaskOptionGenerator(vm, () => vm.SaveResourceOptionConfiguration(resourceName, options))
-                        .GenerateResourceOptionPanelContent(p, dragItem);
+                    new TaskOptionGenerator(vm, SaveConfiguration).GenerateResourceOptionPanelContent(p, dragItem);
+                    // GenerateResourceOptionPanelContent(p, dragItem);
                     CommonOptionSettings.Children.Add(p);
                     return p;
                 });
@@ -608,7 +796,7 @@ public partial class TaskQueueView : UserControl
         // PopupAdvancedOptionSettings.Children.Clear();
         //
         // var cacheKey = dragItem.IsResourceOptionItem
-        //     ? $"ResourceOption_{dragItem.ResourceItem?.Name}_{dragItem.ResourceOptions?.GetHashCode()}"
+        //     ? $"ResourceOption_{dragItem.ResourceItem?.Name}_{dragItem.ResourceItem?.GetHashCode()}"
         //     : $"{dragItem.Name}_{dragItem.InterfaceItem?.Entry}_{dragItem.InterfaceItem?.GetHashCode()}";
         //
         // var juggle = dragItem.InterfaceItem is { Advanced: { Count: > 0 }, Option: { Count: > 0 } };
@@ -617,10 +805,10 @@ public partial class TaskQueueView : UserControl
         // // 处理资源设置项的选项
         // if (dragItem.IsResourceOptionItem)
         // {
-        //     var hasOptions = dragItem.ResourceOptions is { Count: > 0 };
+        //     var hasOptions = dragItem.ResourceItem?.SelectOptions != null && dragItem.ResourceItem.SelectOptions.Count > 0;
         //     if (hasOptions)
         //     {
-        //         new TaskOptionGenerator(vm, SaveConfiguration).GenerateResourceOptionPanelContent(PopupCommonOptionSettings, dragItem);
+        //         GenerateResourceOptionPanelContent(PopupCommonOptionSettings, dragItem);
         //     }
         // }
         // else
@@ -659,51 +847,29 @@ public partial class TaskQueueView : UserControl
 
     private void GeneratePanelContent(StackPanel panel, DragItemViewModel dragItem)
     {
-
-        AddRepeatOption(panel, dragItem);
-
-        if (dragItem.InterfaceItem?.Option != null)
-        {
-            // 使用 ToList() 创建副本，避免遍历时修改集合导致异常
-            foreach (var option in dragItem.InterfaceItem.Option.ToList())
-            {
-                AddOption(panel, option, dragItem);
-            }
-        }
-
-        if (dragItem.InterfaceItem?.Advanced != null)
-        {
-            foreach (var option in dragItem.InterfaceItem.Advanced.ToList())
-            {
-                AddAdvancedOption(panel, option);
-            }
-        }
-
+        if (DataContext is TaskQueueViewModel vm)
+            new TaskOptionGenerator(vm, SaveConfiguration).GeneratePanelContent(panel, dragItem);
     }
 
     private void GenerateCommonPanelContent(StackPanel panel, DragItemViewModel dragItem)
     {
-        AddRepeatOption(panel, dragItem);
-
-        if (dragItem.InterfaceItem?.Option != null)
-        {
-            // 使用 ToList() 创建副本，避免遍历时修改集合导致异常
-            foreach (var option in dragItem.InterfaceItem.Option.ToList())
-            {
-                AddOption(panel, option, dragItem);
-            }
-        }
+        if (DataContext is TaskQueueViewModel vm)
+            new TaskOptionGenerator(vm, SaveConfiguration).GenerateCommonPanelContent(panel, dragItem);
     }
 
     private void GenerateAdvancedPanelContent(StackPanel panel, DragItemViewModel dragItem)
     {
-        if (dragItem.InterfaceItem?.Advanced != null)
-        {
-            foreach (var option in dragItem.InterfaceItem.Advanced.ToList())
-            {
-                AddAdvancedOption(panel, option);
-            }
-        }
+        if (DataContext is TaskQueueViewModel vm)
+            new TaskOptionGenerator(vm, SaveConfiguration).GenerateAdvancedPanelContent(panel, dragItem);
+    }
+
+    /// <summary>
+    /// 为资源设置项生成选项面板内容
+    /// </summary>
+    private void GenerateResourceOptionPanelContent(StackPanel panel, DragItemViewModel dragItem)
+    {
+        if (DataContext is TaskQueueViewModel vm)
+            new TaskOptionGenerator(vm, SaveConfiguration).GenerateResourceOptionPanelContent(panel, dragItem);
     }
 
     private void HideCurrentPanel(string key)
@@ -719,6 +885,21 @@ public partial class TaskQueueView : UserControl
 
         Introduction.Markdown = "";
         SetHiddenMode();
+    }
+
+    private void InvalidatePanelCache(string key)
+    {
+        if (CommonPanelCache.TryRemove(key, out var commonPanel))
+        {
+            CommonOptionSettings.Children.Remove(commonPanel);
+        }
+
+        if (AdvancedPanelCache.TryRemove(key, out var advancedPanel))
+        {
+            AdvancedOptionSettings.Children.Remove(advancedPanel);
+        }
+
+        IntroductionsCache.TryRemove(key, out _);
     }
 
     private void HideAllPanels()
@@ -772,10 +953,12 @@ public partial class TaskQueueView : UserControl
             Margin = new Thickness(0, 2, 0, 2),
             Increment = 1,
             Minimum = -1,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Classes = { "TaskOptionLikeCombo" },
         };
-        numericUpDown.Bind(IsEnabledProperty, new Binding("DataContext.Idle")
+        numericUpDown.Bind(IsEnabledProperty, new Binding("Idle")
         {
-            Source = this
+            Source = Instances.RootViewModel
         });
         numericUpDown.ValueChanged += (_, _) =>
         {
@@ -964,9 +1147,9 @@ public partial class TaskQueueView : UserControl
 
 
             // 绑定启用状态
-            autoCompleteBox.Bind(IsEnabledProperty, new Binding("DataContext.Idle")
+            autoCompleteBox.Bind(IsEnabledProperty, new Binding("Idle")
             {
-                Source = this
+                Source = Instances.RootViewModel
             });
             var completionItems = new List<string>();
             // 生成补全列表（从Default获取）
@@ -1119,6 +1302,10 @@ public partial class TaskQueueView : UserControl
         {
             control = CreateInputControl(option, interfaceOption, source);
         }
+        else if (interfaceOption.IsCheckbox)
+        {
+            control = CreateCheckboxControl(option, interfaceOption);
+        }
         else if (interfaceOption.IsSwitch && interfaceOption.Cases.ShouldSwitchButton(out var yes, out var no))
         {
             // type 为 "switch" 时，强制使用 ToggleSwitch
@@ -1138,6 +1325,120 @@ public partial class TaskQueueView : UserControl
     }
 
     /// <summary>
+    /// 创建 checkbox 类型的多选 ToggleButton 控件
+    /// </summary>
+    private Control CreateCheckboxControl(
+        MaaInterface.MaaInterfaceSelectOption option,
+        MaaInterface.MaaInterfaceOption interfaceOption)
+    {
+        var container = new StackPanel { Margin = new Thickness(10, 6, 10, 6), Spacing = 4 };
+
+        interfaceOption.InitializeIcon();
+
+        // Header（显示 option 名称和图标）
+        var headerPanel = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0)
+        };
+        var iconDisplay = new DisplayIcon
+        {
+            IconSize = 20,
+            Margin = new Thickness(0, 0, 6, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        iconDisplay.Bind(DisplayIcon.IconSourceProperty, new Binding(nameof(MaaInterface.MaaInterfaceOption.ResolvedIcon)) { Source = interfaceOption });
+        iconDisplay.Bind(IsVisibleProperty, new Binding(nameof(MaaInterface.MaaInterfaceOption.HasIcon)) { Source = interfaceOption });
+        headerPanel.Children.Add(iconDisplay);
+
+        var headerText = new TextBlock { FontSize = 14 };
+        headerText.Bind(TextBlock.TextProperty, new ResourceBindingWithFallback(interfaceOption.DisplayName, interfaceOption.Name));
+        headerText.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("SukiLowText"));
+        headerPanel.Children.Add(headerText);
+
+        var tooltipText = GetTooltipText(interfaceOption.Description, interfaceOption.Document);
+        if (!string.IsNullOrWhiteSpace(tooltipText))
+        {
+            var docBlock = new TooltipBlock();
+            docBlock.Bind(TooltipBlock.TooltipTextProperty, new ResourceBinding(tooltipText));
+            headerPanel.Children.Add(docBlock);
+        }
+        container.Children.Add(headerPanel);
+
+        // 初始化 SelectedCases
+        option.SelectedCases ??= new List<string>(interfaceOption.DefaultCases ?? new List<string>());
+
+        // WrapPanel of ToggleButtons
+        var wrapPanel = new WrapPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Margin = new Thickness(0, 2, 0, 2)
+        };
+
+        if (interfaceOption.Cases != null)
+        {
+            foreach (var caseOption in interfaceOption.Cases)
+            {
+                caseOption.InitializeDisplayName();
+                var caseName = caseOption.Name ?? string.Empty;
+                var isChecked = option.SelectedCases.Contains(caseName);
+
+                var toggleBtn = new ToggleButton
+                {
+                    IsChecked = isChecked,
+                    Margin = new Thickness(2),
+                    Padding = new Thickness(8, 4, 8, 4),
+                };
+
+                var btnContent = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+
+                var btnIcon = new DisplayIcon
+                {
+                    IconSize = 16,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                btnIcon.Bind(DisplayIcon.IconSourceProperty, new Binding(nameof(MaaInterface.MaaInterfaceOptionCase.ResolvedIcon)) { Source = caseOption });
+                btnIcon.Bind(IsVisibleProperty, new Binding(nameof(MaaInterface.MaaInterfaceOptionCase.HasIcon)) { Source = caseOption });
+
+                var textBlock = new TextBlock
+                {
+                    VerticalAlignment = VerticalAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                };
+                textBlock.Bind(TextBlock.TextProperty, new ResourceBindingWithFallback(caseOption.DisplayName, caseOption.Name));
+
+                btnContent.Children.Add(btnIcon);
+                btnContent.Children.Add(textBlock);
+                toggleBtn.Content = btnContent;
+
+                toggleBtn.Bind(IsEnabledProperty, new Binding("Idle") { Source = Instances.RootViewModel });
+                toggleBtn.Bind(ToolTip.TipProperty, new Binding(nameof(MaaInterface.MaaInterfaceOptionCase.DisplayDescription)) { Source = caseOption });
+
+                var capturedCaseName = caseName;
+                toggleBtn.IsCheckedChanged += (_, _) =>
+                {
+                    if (toggleBtn.IsChecked == true)
+                    {
+                        if (!option.SelectedCases.Contains(capturedCaseName))
+                            option.SelectedCases.Add(capturedCaseName);
+                    }
+                    else
+                    {
+                        option.SelectedCases.Remove(capturedCaseName);
+                    }
+                    SaveConfiguration();
+                };
+
+                wrapPanel.Children.Add(toggleBtn);
+            }
+        }
+
+        container.Children.Add(wrapPanel);
+        return container;
+    }
+
+    /// <summary>
     /// 创建 input 类型的控件
     /// </summary>
     private Control CreateInputControl(
@@ -1145,292 +1446,8 @@ public partial class TaskQueueView : UserControl
         MaaInterface.MaaInterfaceOption interfaceOption,
         DragItemViewModel source)
     {
-        var container = new StackPanel()
-        {
-            Margin = interfaceOption.Inputs.Count == 1 ? new Thickness(0, 0, 0, 0) : new Thickness(10, 3, 10, 3)
-        };
-
-        // 确保 Data 字典已初始化
-        option.Data ??= new Dictionary<string, string?>();
-
-        if (interfaceOption.Inputs == null || interfaceOption.Inputs.Count == 0)
-            return container;
-
-        // 初始化图标
-        interfaceOption.InitializeIcon();
-
-        foreach (var input in interfaceOption.Inputs)
-        {
-            if (string.IsNullOrEmpty(input.Name)) continue;
-
-            // 获取当前值或默认值
-            if (!option.Data.TryGetValue(input.Name, out var currentValue) || currentValue == null)
-            {
-                currentValue = input.Default ?? string.Empty;
-                option.Data[input.Name] = currentValue;
-            }
-
-            // 如果存储的是特殊标记，在 UI 中显示为 "null"
-            var displayValue = currentValue == MaaInterface.MaaInterfaceOption.ExplicitNullMarker ? "null" : currentValue;
-
-            var pipelineType = input.PipelineType?.ToLower() ?? "string";
-
-            // 对于 bool 类型，使用 ToggleSwitch
-            if (pipelineType == "bool")
-            {
-                var toggleGrid = CreateBoolInputControl(input, currentValue, option, interfaceOption);
-                container.Children.Add(toggleGrid);
-            }
-            else
-            {
-                var grid = new Grid
-                {
-                    ColumnDefinitions =
-                    {
-                        new ColumnDefinition
-                        {
-                            Width = new GridLength(5, GridUnitType.Star)
-                        },
-                        new ColumnDefinition
-                        {
-                            Width = new GridLength(6, GridUnitType.Star)
-                        }
-                    },
-                    Margin = interfaceOption.Inputs.Count == 1 ? new Thickness(10, 6, 10, 6) : new Thickness(0, 3, 0, 3)
-                };
-
-                // 创建输入框
-                var textBox = new TextBox
-                {
-                    MinWidth = 120,
-                    Margin = new Thickness(0, 2, 0, 2),
-                    Text = displayValue
-                };
-                Grid.SetColumn(textBox, 1);
-
-                if (!string.IsNullOrWhiteSpace(input.PatternMsg))
-                    textBox.Bind(TextBox.WatermarkProperty, new ResourceBinding(input.PatternMsg));
-
-                // 绑定启用状态
-                textBox.Bind(IsEnabledProperty, new Binding("DataContext.Idle")
-                {
-                    Source = this
-                });
-// 验证和保存
-                var fieldName = input.Name;
-                var verifyPattern = input.Verify;
-
-                textBox.TextChanged += (_, _) =>
-                {
-                    var text = textBox.Text ?? string.Empty;
-
-                    // 类型验证
-                    if (pipelineType == "int" && !IsValidIntegerInput(text))
-                    {
-                        textBox.Text = FilterToInteger(text);
-                        if (textBox.CaretIndex > textBox.Text.Length)
-                        {
-                            textBox.CaretIndex = textBox.Text.Length;
-                        }
-                        return;
-                    }
-
-                    // 正则验证 - 使用DataValidationErrors
-                    if (!string.IsNullOrEmpty(verifyPattern))
-                    {
-                        try
-                        {
-                            var regex = new Regex(verifyPattern);
-                            if (!regex.IsMatch(text))
-                            {
-                                // 设置验证错误
-                                var errorMessage = !string.IsNullOrWhiteSpace(input.PatternMsg)
-                                    ? LanguageHelper.GetLocalizedString(input.PatternMsg)
-                                    : "Invalid input";
-
-                                DataValidationErrors.SetErrors(textBox, new[]
-                                {
-                                    errorMessage
-                                });
-                            }
-                            else
-                            {
-                                // 清除验证错误
-                                DataValidationErrors.ClearErrors(textBox);
-                            }
-                        }
-                        catch
-                        {
-                            /* 正则出错时忽略 */
-                        }
-                    }
-
-                    // 如果输入 "null" 字符串，则存储特殊标记以便在 config 中区分
-                    // 运行时会将特殊标记解析为实际的 null 值
-                    option.Data[fieldName] = text == "null" ? MaaInterface.MaaInterfaceOption.ExplicitNullMarker : text;
-
-                    // 生成 pipeline override
-                    if (interfaceOption.PipelineOverride != null)
-                    {
-                        option.PipelineOverride = interfaceOption.GenerateProcessedPipeline(
-                            option.Data.Where(kv => kv.Value != null)
-                                .ToDictionary(kv => kv.Key, kv => kv.Value!));
-                    }
-
-                    SaveConfiguration();
-                };
-
-                SaveConfiguration();
-
-
-                // 初始化 pipeline override
-                if (interfaceOption.PipelineOverride != null)
-                {
-                    option.PipelineOverride = interfaceOption.GenerateProcessedPipeline(
-                        option.Data.Where(kv => kv.Value != null)
-                            .ToDictionary(kv => kv.Key, kv => kv.Value!));
-                }
-                Grid.SetColumn(textBox, 1);
-
-                // 标签 - 使用 ResourceBindingWithFallback 支持语言动态切换
-                var textBlock = new TextBlock
-                {
-                    FontSize = 14,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    HorizontalAlignment = HorizontalAlignment.Left,
-                };
-                textBlock.Bind(TextBlock.TextProperty, new ResourceBindingWithFallback(input.DisplayName, input.Name));
-                textBlock.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("SukiLowText"));
-
-                var stackPanel = new StackPanel
-                {
-                    MinWidth = 180,
-                    Orientation = Orientation.Horizontal,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    HorizontalAlignment = HorizontalAlignment.Left,
-                };
-
-                Grid.SetColumn(stackPanel, 0);
-
-                // 添加图标（仅当只有一个输入字段时显示，多个输入字段时图标在 header 中显示）
-                if (interfaceOption.Inputs.Count == 1)
-                {
-                    var iconDisplay = new DisplayIcon
-                    {
-                        IconSize = 20,
-                        Margin = new Thickness(10, 0, 0, 0),
-                        VerticalAlignment = VerticalAlignment.Center
-                    };
-                    iconDisplay.Bind(DisplayIcon.IconSourceProperty, new Binding(nameof(MaaInterface.MaaInterfaceOption.ResolvedIcon))
-                    {
-                        Source = interfaceOption
-                    });
-                    iconDisplay.Bind(IsVisibleProperty, new Binding(nameof(MaaInterface.MaaInterfaceOption.HasIcon))
-                    {
-                        Source = interfaceOption
-                    });
-                    stackPanel.Children.Add(iconDisplay);
-                }
-
-                stackPanel.Children.Add(textBlock);
-                var tooltipText = GetTooltipText(input.Description, null);
-                if (!string.IsNullOrWhiteSpace(tooltipText))
-                {
-                    var docBlock = new TooltipBlock();
-                    docBlock.Bind(TooltipBlock.TooltipTextProperty, new ResourceBinding(tooltipText));
-                    stackPanel.Children.Add(docBlock);
-                }
-                // 布局自适应
-                grid.Children.Add(textBox);
-                grid.Children.Add(stackPanel);
-                grid.SizeChanged += (sender, e) =>
-                {
-                    var currentGrid = sender as Grid;
-                    if (currentGrid == null) return;
-
-                    var totalMinWidth = currentGrid.Children.Sum(c => c.MinWidth);
-                    var availableWidth = currentGrid.Bounds.Width;
-
-                    if (availableWidth < totalMinWidth * 0.8)
-                    {
-                        currentGrid.ColumnDefinitions.Clear();
-                        currentGrid.RowDefinitions.Clear();
-                        currentGrid.RowDefinitions.Add(new RowDefinition
-                        {
-                            Height = GridLength.Auto
-                        });
-                        currentGrid.RowDefinitions.Add(new RowDefinition
-                        {
-                            Height = GridLength.Auto
-                        });
-                        Grid.SetRow(stackPanel, 0);
-                        Grid.SetRow(textBox, 1);
-                        Grid.SetColumn(stackPanel, 0);
-                        Grid.SetColumn(textBox, 0);
-                    }
-                    else
-                    {
-                        currentGrid.RowDefinitions.Clear();
-                        currentGrid.ColumnDefinitions.Clear();
-                        currentGrid.ColumnDefinitions.Add(new ColumnDefinition
-                        {
-                            Width = new GridLength(5, GridUnitType.Star)
-                        });
-                        currentGrid.ColumnDefinitions.Add(new ColumnDefinition
-                        {
-                            Width = new GridLength(6, GridUnitType.Star)
-                        });
-                        Grid.SetRow(stackPanel, 0);
-                        Grid.SetRow(textBox, 0);
-                        Grid.SetColumn(stackPanel, 0);
-                        Grid.SetColumn(textBox, 1);
-                    }
-                };
-
-                container.Children.Add(grid);
-            }
-        }
-
-        // 添加主标签（option 名称）- 只有在多个输入字段时才显示
-        if (interfaceOption.Inputs.Count > 1)
-        {
-            var headerPanel = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(-2, 4, 5, 4)
-            };
-
-            // 添加图标（使用数据绑定支持动态更新）
-            var iconDisplay = new DisplayIcon
-            {
-                IconSize = 20,
-                Margin = new Thickness(0, 0, 6, 0),
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            iconDisplay.Bind(DisplayIcon.IconSourceProperty, new Binding(nameof(MaaInterface.MaaInterfaceOption.ResolvedIcon))
-            {
-                Source = interfaceOption
-            });
-            iconDisplay.Bind(IsVisibleProperty, new Binding(nameof(MaaInterface.MaaInterfaceOption.HasIcon))
-            {
-                Source = interfaceOption
-            });
-            headerPanel.Children.Add(iconDisplay);
-
-            var headerText = new TextBlock
-            {
-                FontSize = 14,
-                FontWeight = FontWeight.SemiBold,
-            };
-            headerText.Bind(TextBlock.TextProperty, new ResourceBindingWithFallback(interfaceOption.DisplayName, interfaceOption.Name));
-            headerText.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("SukiText"));
-            headerPanel.Children.Add(headerText);
-
-            container.Children.Insert(0, headerPanel);
-        }
-
-        return container;
+        if (DataContext is not TaskQueueViewModel vm) return new StackPanel();
+        return new TaskOptionGenerator(vm, SaveConfiguration).CreateInputControl(option, interfaceOption);
     }
 
     /// <summary>
@@ -1479,9 +1496,9 @@ public partial class TaskQueueView : UserControl
             VerticalAlignment = VerticalAlignment.Center
         };
 
-        toggleSwitch.Bind(IsEnabledProperty, new Binding("DataContext.Idle")
+        toggleSwitch.Bind(IsEnabledProperty, new Binding("Idle")
         {
-            Source = this
+            Source = Instances.RootViewModel
         });
 
         toggleSwitch.Bind(ToolTip.TipProperty, new ResourceBindingWithFallback(input.DisplayName, input.Name));
@@ -1540,12 +1557,20 @@ public partial class TaskQueueView : UserControl
     }
 
     /// </summary>
-    private static string? GetTooltipText(string? description, List<string>? document)
+    internal static string? GetTooltipText(string? description, List<string>? document)
     {
         // 优先使用 Description
         if (!string.IsNullOrWhiteSpace(description))
         {
-            var result = description.ResolveContentAsync(transform: false).GetAwaiter().GetResult();
+            // 先按 interface 协议解析 $i18n、路径和 URL，确保 task.description 与其它 desc 行为一致。
+            var result = description.ResolveContentAsync().GetAwaiter().GetResult();
+            // 如果结果与输入相同（未被解析），尝试通过 resx i18n 系统解析（支持特殊任务描述等）
+            if (result == description)
+            {
+                var localized = description.ToLocalization();
+                if (localized != description)
+                    return localized;
+            }
             return result;
         }
 
@@ -1585,7 +1610,7 @@ public partial class TaskQueueView : UserControl
 
         var button = new ToggleSwitch
         {
-            IsChecked = option.Index == yesValue,
+            IsChecked = OptionSelection.Resolve(interfaceOption, option) ? option.Index == yesValue : null,
             Classes =
             {
                 "Switch"
@@ -1598,9 +1623,9 @@ public partial class TaskQueueView : UserControl
             VerticalAlignment = VerticalAlignment.Center
         };
 
-        button.Bind(IsEnabledProperty, new Binding("DataContext.Idle")
+        button.Bind(IsEnabledProperty, new Binding("Idle")
         {
-            Source = this
+            Source = Instances.RootViewModel
         });
 
         // 更新子配置项显示的方法
@@ -1638,13 +1663,13 @@ public partial class TaskQueueView : UserControl
 
         button.IsCheckedChanged += (_, _) =>
         {
-            option.Index = button.IsChecked == true ? yesValue : noValue;
-            UpdateSubOptions(option.Index ?? 0);
+            if (!OptionSelection.SelectIndex(interfaceOption, option, button.IsChecked == true ? yesValue : noValue)) return;
+            UpdateSubOptions(option.Index ?? -1);
             SaveConfiguration();
         };
 
         // 初始化时显示子配置项
-        UpdateSubOptions(option.Index ?? 0);
+        UpdateSubOptions(option.SelectionError == null ? option.Index ?? -1 : -1);
 
         // 初始化图标
         interfaceOption.InitializeIcon();
@@ -1901,13 +1926,13 @@ public partial class TaskQueueView : UserControl
                 return itemGrid;
             }),
 
-            SelectedIndex = option.Index ?? 0,
+            SelectedIndex = OptionSelection.Resolve(interfaceOption, option) ? option.Index ?? -1 : -1,
         };
 
 
-        combo.Bind(IsEnabledProperty, new Binding("DataContext.Idle")
+        combo.Bind(IsEnabledProperty, new Binding("Idle")
         {
-            Source = this
+            Source = Instances.RootViewModel
         });
 
         // 更新子配置项显示的方法
@@ -1947,13 +1972,18 @@ public partial class TaskQueueView : UserControl
 
         combo.SelectionChanged += (_, _) =>
         {
-            option.Index = combo.SelectedIndex;
-            UpdateSubOptions(combo.SelectedIndex);
+            var selectedCase = combo.SelectedItem as MaaInterface.MaaInterfaceOptionCase;
+            var resolvedIndex = selectedCase != null && interfaceOption.Cases != null
+                ? interfaceOption.Cases.FindIndex(c => c.Name == selectedCase.Name)
+                : combo.SelectedIndex;
+
+            if (!OptionSelection.SelectIndex(interfaceOption, option, resolvedIndex)) return;
+            UpdateSubOptions(resolvedIndex);
             SaveConfiguration();
         };
 
 // 初始化时显示子配置项
-        UpdateSubOptions(option.Index ?? 0);
+        UpdateSubOptions(option.SelectionError == null ? option.Index ?? -1 : -1);
 
         ComboBoxExtensions.SetDisableNavigationOnLostFocus(combo, true);
         Grid.SetColumn(combo, 1);
@@ -2095,42 +2125,9 @@ public partial class TaskQueueView : UserControl
     {
         var selectOption = new MaaInterface.MaaInterfaceSelectOption
         {
-            Name = optionName,
-            Index = 0
+            Name = optionName
         };
-
-        // 获取对应的 interfaceOption 定义
-        if (MaaProcessor.Interface?.Option?.TryGetValue(optionName, out var interfaceOption) == true)
-        {
-            if (interfaceOption.IsInput)
-            {
-                // input 类型：初始化 Data 字典
-                selectOption.Data = new Dictionary<string, string?>();
-                if (interfaceOption.Inputs != null)
-                {
-                    foreach (var input in interfaceOption.Inputs)
-                    {
-                        if (!string.IsNullOrEmpty(input.Name))
-                        {
-                            selectOption.Data[input.Name] = input.Default ?? string.Empty;
-                        }
-                    }
-                }
-            }
-            else
-            {
-                // select/switch 类型：设置默认索引
-                if (!string.IsNullOrEmpty(interfaceOption.DefaultCase) && interfaceOption.Cases != null)
-                {
-                    var defaultCaseIndex = interfaceOption.Cases.FindIndex(c => c.Name == interfaceOption.DefaultCase);
-                    if (defaultCaseIndex >= 0)
-                    {
-                        selectOption.Index = defaultCaseIndex;
-                    }
-                }
-            }
-        }
-
+        TaskLoader.PrepareOption(MaaProcessor.Interface, selectOption);
         return selectOption;
     }
 
@@ -2145,6 +2142,10 @@ public partial class TaskQueueView : UserControl
         if (subInterfaceOption.IsInput)
         {
             control = CreateInputControl(subOption, subInterfaceOption, source);
+        }
+        else if (subInterfaceOption.IsCheckbox)
+        {
+            control = CreateCheckboxControl(subOption, subInterfaceOption);
         }
         else if (subInterfaceOption.IsSwitch && subInterfaceOption.Cases.ShouldSwitchButton(out var yes1, out var no1))
         {
@@ -2166,11 +2167,7 @@ public partial class TaskQueueView : UserControl
 
     private void SaveConfiguration()
     {
-        if (DataContext is not TaskQueueViewModel vm) return;
-
-        // 保存普通任务项配置
-        ConfigurationManager.CurrentInstance.SetValue(ConfigurationKeys.TaskItems,
-            vm.TaskItemViewModels.Where(m => !m.IsResourceOptionItem).Select(m => m.InterfaceItem));
+        if (DataContext is TaskQueueViewModel vm) vm.TrySaveTaskItems();
     }
 
     public static string ConvertCustomMarkup(string input, string outputFormat = "html")
@@ -2383,7 +2380,7 @@ public partial class TaskQueueView : UserControl
         IntroductionsCache.Clear();
 
         var cacheKey = dragItem.IsResourceOptionItem
-            ? $"ResourceOption_{dragItem.ResourceItem?.Name}_{dragItem.ResourceOptions?.GetHashCode()}"
+            ? $"ResourceOption_{dragItem.ResourceItem?.Name}_{dragItem.ResourceItem?.GetHashCode()}"
             : $"{dragItem.Name}_{dragItem.InterfaceItem?.Entry}_{dragItem.InterfaceItem?.GetHashCode()}";
 
         var introduction = dragItem.IsResourceOptionItem
@@ -2408,33 +2405,107 @@ public partial class TaskQueueView : UserControl
 
     private void OnTaskQueueViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(TaskQueueViewModel.IsLiveViewVisible))
+        if (e.PropertyName == nameof(TaskQueueViewModel.CurrentResourceOptionRow))
+            UpdateInlineResourceOptions();
+        if (e.PropertyName == nameof(TaskQueueViewModel.DesktopProfileRevision))
+            TaskQueueDashboardGrid.ReloadLayoutFromConfig();
+        if (e.PropertyName == nameof(TaskQueueViewModel.TaskItemViewModels))
         {
-            // ApplyLiveViewCardState();
+            if (_subscribedTaskItems != null)
+                _subscribedTaskItems.CollectionChanged -= OnTaskItemsCollectionChanged;
+            _subscribedTaskItems = _subscribedViewModel?.TaskItemViewModels;
+            if (_subscribedTaskItems != null)
+                _subscribedTaskItems.CollectionChanged += OnTaskItemsCollectionChanged;
+            ClearOptionPanelCaches();
+            Dispatcher.UIThread.Post(ClearUnsupportedSelection, DispatcherPriority.Background);
+            Dispatcher.UIThread.Post(ReopenActiveTaskPanel, DispatcherPriority.Background);
+        }
+        if (e.PropertyName == nameof(TaskQueueViewModel.EnableLiveView))
+        {
+            ApplyLiveViewCardState();
             return;
         }
 
         if (e.PropertyName == nameof(TaskQueueViewModel.CurrentController))
         {
             UpdateDeviceColumns();
+            // 控制器类型变化时，清空选项面板缓存，确保重新生成时应用新的过滤条件
+            ClearOptionPanelCaches();
+            Dispatcher.UIThread.Post(ClearUnsupportedSelection, DispatcherPriority.Background);
+            Dispatcher.UIThread.Post(ReopenActiveTaskPanel, DispatcherPriority.Background);
         }
-        else if (e.PropertyName == nameof(TaskQueueViewModel.CurrentResourceOptions))
+
+        if (e.PropertyName == nameof(TaskQueueViewModel.CurrentResource))
         {
-            UpdateInlineResourceOptions();
+            // 资源变化时，清空选项面板缓存，确保重新生成时应用新的过滤条件
+            ClearOptionPanelCaches();
+            Dispatcher.UIThread.Post(ClearUnsupportedSelection, DispatcherPriority.Background);
+            Dispatcher.UIThread.Post(ReopenActiveTaskPanel, DispatcherPriority.Background);
         }
+    }
+
+    /// <summary>
+    /// 清空选项面板缓存，强制下次显示时重新生成（用于控制器/资源切换后刷新 option 列表和 introduction）
+    /// </summary>
+    private void ClearOptionPanelCaches()
+    {
+        CommonPanelCache.Clear();
+        AdvancedPanelCache.Clear();
+        IntroductionsCache.Clear();
+        CommonOptionSettings?.Children.Clear();
+        AdvancedOptionSettings?.Children.Clear();
+        Introduction.Markdown = "";
+    }
+
+    private void ReopenActiveTaskPanel()
+    {
+        if (DataContext is not TaskQueueViewModel vm)
+        {
+            return;
+        }
+
+        var currentItem = TaskListBox?.SelectedItem as DragItemViewModel
+            ?? vm.TaskItemViewModels.FirstOrDefault(item => item.EnableSetting);
+        if (currentItem == null)
+        {
+            return;
+        }
+
+        if (!currentItem.IsResourceOptionItem && !currentItem.IsTaskSupported)
+        {
+            return;
+        }
+
+        if (!currentItem.EnableSetting)
+        {
+            currentItem.EnableSetting = true;
+            return;
+        }
+
+        SetOption(currentItem, true);
     }
 
     private void OnLoaded(object? sender, RoutedEventArgs e)
     {
-        // ApplyLiveViewCardState();
-
         TopToolbar.SizeChanged += OnTopToolbarSizeChanged;
         Dispatcher.UIThread.Post(() => UpdateTopToolbarLayout(true), DispatcherPriority.Render);
+        Dispatcher.UIThread.Post(ClearUnsupportedSelection, DispatcherPriority.Background);
 
         LanguageHelper.LanguageChanged -= OnLanguageChanged;
         LanguageHelper.LanguageChanged += OnLanguageChanged;
 
         UpdateViewModelSubscription(DataContext as TaskQueueViewModel);
+        ApplyLiveViewCardState();
+    }
+
+    private void ApplyLiveViewCardState()
+    {
+        if (DataContext is not TaskQueueViewModel vm || LiveViewCard == null)
+        {
+            return;
+        }
+
+        LiveViewCard.IsVisible = vm.EnableLiveView;
     }
 
     private void OnSetOptionRequested(DragItemViewModel item, bool value)

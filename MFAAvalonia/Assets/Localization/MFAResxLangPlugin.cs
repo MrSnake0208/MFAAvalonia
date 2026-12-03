@@ -22,6 +22,7 @@ public class MFAResxLangPlugin : ILangPlugin
     public string Mark { get; set; } = "MFAAvalonia.Assets.Localization";
     private Dictionary<Type, ResourceManager>? _resourceManagers;
     private CultureInfo? _defaultCulture;
+    private readonly object _resourceLock = new();
 
     public CultureInfo Culture
     {
@@ -39,6 +40,9 @@ public class MFAResxLangPlugin : ILangPlugin
         _defaultCulture = cultureInfo;
         Culture = cultureInfo;
         _resourceManagers = AppDomain.CurrentDomain.GetAssemblies()
+            .Where(assembly => !assembly.IsDynamic && assembly.GetManifestResourceNames().Any(resource =>
+                resource.EndsWith(".resources", StringComparison.Ordinal)
+                && resource.Contains(Mark, StringComparison.OrdinalIgnoreCase)))
             .SelectMany(assembly =>
                 assembly.GetTypes()
                     .Where(type => type.FullName!.Contains(Mark, StringComparison.OrdinalIgnoreCase))
@@ -87,103 +91,161 @@ public class MFAResxLangPlugin : ILangPlugin
 
     public string? GetResource(string key, string? cultureName = null)
     {
-        var culture = Culture.Name;
-
-        string? Get()
+        lock (_resourceLock)
         {
-            if (Resources.TryGetValue(culture, out var currentLanguages)
-                && currentLanguages.Languages.TryGetValue(key, out var resource))
+            var culture = Culture.Name;
+
+            string? Get(string currentCulture)
             {
-                return resource;
+                if (Resources.TryGetValue(currentCulture, out var currentLanguages)
+                    && currentLanguages.Languages.TryGetValue(key, out var resource))
+                {
+                    return resource;
+                }
+
+                return default;
             }
 
-            return default;
-        }
+            if (!string.IsNullOrWhiteSpace(cultureName))
+            {
+                culture = cultureName;
+            }
 
-        if (!string.IsNullOrWhiteSpace(cultureName))
+            foreach (var candidate in GetFallbackCultures(culture))
+            {
+                if (!Resources.TryGetValue(candidate, out var cachedLanguage)
+                    || cachedLanguage.Languages.Count == 0)
+                {
+                    try
+                    {
+                        Sync(new CultureInfo(candidate));
+                    }
+                    catch
+                    {
+                        continue;
+                    }
+                }
+
+                var resource = Get(candidate);
+                if (!string.IsNullOrWhiteSpace(resource))
+                {
+                    return resource;
+                }
+            }
+
+            return key;
+        }
+    }
+
+    private IEnumerable<string> GetFallbackCultures(string culture)
+    {
+        var candidates = new List<string>();
+
+        void Add(string? candidate)
         {
-            culture = cultureName;
+            if (string.IsNullOrWhiteSpace(candidate) || candidates.Contains(candidate))
+                return;
+            candidates.Add(candidate);
         }
 
-        // bool isFirst = true;
-        var resource = Get();
-        if (!string.IsNullOrWhiteSpace(resource))
+        var normalized = culture.Replace('_', '-');
+        Add(normalized);
+
+        try
         {
-            return resource;
+            var cultureInfo = new CultureInfo(normalized);
+            if (!cultureInfo.IsNeutralCulture)
+            {
+                Add(cultureInfo.TwoLetterISOLanguageName);
+            }
         }
-
-        Sync(new CultureInfo(culture));
-        resource = Get();
-        if (!string.IsNullOrWhiteSpace(resource))
+        catch
         {
-            return resource;
+            // Ignore invalid culture name and continue with explicit fallbacks.
         }
 
-        culture = _defaultCulture?.Name ?? "";
-        resource = Get();
-        if (!string.IsNullOrWhiteSpace(resource))
+        if (normalized.StartsWith("zh-Hant", StringComparison.OrdinalIgnoreCase)
+            || normalized.StartsWith("zh-TW", StringComparison.OrdinalIgnoreCase)
+            || normalized.StartsWith("zh-HK", StringComparison.OrdinalIgnoreCase)
+            || normalized.StartsWith("zh-MO", StringComparison.OrdinalIgnoreCase))
         {
-            return resource;
+            Add("zh-Hant");
+            Add("zh-CN");
+            Add("en-US");
+        }
+        else if (normalized.StartsWith("zh", StringComparison.OrdinalIgnoreCase))
+        {
+            Add("zh-CN");
+            Add("en-US");
+        }
+        else
+        {
+            Add("en-US");
+            Add("zh-CN");
         }
 
-        return key;
+        Add(_defaultCulture?.Name);
+        return candidates;
     }
 
     private void Sync(CultureInfo cultureInfo)
     {
-        if (_resourceManagers == null || _resourceManagers.Count == 0)
+        lock (_resourceLock)
         {
-            return;
-        }
-
-        IEnumerable<DictionaryEntry> GetResources(ResourceManager resourceManager)
-        {
-            var baseEntries = resourceManager.GetResourceSet(CultureInfo.InvariantCulture, true, true)
-                ?.OfType<DictionaryEntry>();
-            var cultureEntries = resourceManager.GetResourceSet(cultureInfo, true, true)?.OfType<DictionaryEntry>();
-            if (cultureEntries == null || baseEntries == null)
+            if (_resourceManagers == null || _resourceManagers.Count == 0)
             {
-                yield break;
+                return;
             }
 
-            foreach (var entry in cultureEntries
-                         .Concat(baseEntries)
-                         .GroupBy(entry => entry.Key)
-                         .Select(entries => entries.First()))
+            IEnumerable<DictionaryEntry> GetResources(ResourceManager resourceManager)
             {
-                yield return entry;
-            }
-        }
-
-        var cultureName = cultureInfo.Name;
-        LocalizationLanguage? currentLanResources;
-        if (Resources.TryGetValue(cultureName, out var language))
-        {
-            currentLanResources = language;
-        }
-        else
-        {
-            currentLanResources = new LocalizationLanguage()
-            {
-                Language = cultureInfo.DisplayName,
-                Description = cultureInfo.DisplayName,
-                CultureName = cultureName
-            };
-            Resources[cultureName] = currentLanResources;
-        }
-
-        foreach (var pair in _resourceManagers)
-        {
-            pair.Key.GetProperty("Culture", BindingFlags.Public | BindingFlags.Static)?.SetValue(null, cultureInfo);
-            foreach (var entry in GetResources(pair.Value))
-            {
-                if (entry is { Key: string key, Value: string value })
+                var targetCulture = cultureInfo.Name.Equals("zh-CN", StringComparison.OrdinalIgnoreCase)
+                    ? CultureInfo.InvariantCulture
+                    : cultureInfo;
+                var resourceSet = resourceManager.GetResourceSet(targetCulture, true, false);
+                if (resourceSet == null)
                 {
-                    // 使用字符串驻留减少重复字符串的内存占用
-                    // 对于资源键和值都使用驻留,因为很多资源字符串是重复的
-                    var internedKey = string.Intern(key);
-                    var internedValue = string.Intern(value);
-                    currentLanResources.Languages[internedKey] = internedValue;
+                    yield break;
+                }
+
+                foreach (var entry in resourceSet.OfType<DictionaryEntry>())
+                {
+                    yield return entry;
+                }
+            }
+
+            var cultureName = cultureInfo.Name;
+            LocalizationLanguage? currentLanResources;
+            if (Resources.TryGetValue(cultureName, out var language))
+            {
+                currentLanResources = language;
+            }
+            else
+            {
+                currentLanResources = new LocalizationLanguage()
+                {
+                    Language = cultureInfo.DisplayName,
+                    Description = cultureInfo.DisplayName,
+                    CultureName = cultureName
+                };
+                Resources[cultureName] = currentLanResources;
+            }
+
+            currentLanResources.Languages.Clear();
+
+            foreach (var pair in _resourceManagers)
+            {
+                pair.Key.GetProperty("Culture", BindingFlags.Public | BindingFlags.Static)?.SetValue(null, cultureInfo);
+                foreach (var entry in GetResources(pair.Value))
+                {
+                    if (entry is { Key: string key, Value: string value })
+                    {
+                        // 使用字符串驻留减少重复字符串的内存占用
+                        // 对于资源键和值都使用驻留,因为很多资源字符串是重复的
+                        var internedKey = string.Intern(key);
+                        var internedValue = string.Intern(value);
+                        currentLanResources.Languages[internedKey] = internedValue;
+                    }
                 }
             }
         }

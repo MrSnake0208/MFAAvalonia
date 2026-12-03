@@ -2,13 +2,14 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 
 namespace MFAAvalonia.Helper.ValueType;
 
 public partial class ObservableQueue<T> : ObservableObject
 {
     private readonly Queue<T> _queue = new();
-    private readonly object _lock = new();
+    private readonly Lock _lock = new();
 
     [ObservableProperty] private int _count;
 
@@ -42,6 +43,18 @@ public partial class ObservableQueue<T> : ObservableObject
         }
     }
 
+    public bool TryDequeue(out T? task)
+    {
+        lock (_lock)
+        {
+            if (!_queue.TryDequeue(out task))
+                return false;
+
+            Count = _queue.Count;
+            return true;
+        }
+    }
+
     public void Clear()
     {
         lock (_lock)
@@ -50,28 +63,19 @@ public partial class ObservableQueue<T> : ObservableObject
             Count = _queue.Count;
         }
     }
-
     public bool Any()
     {
         lock (_lock)
         {
-            return _queue.Any();
+            return _queue.Count > 0;
         }
     }
-
+    
     public bool Any(Func<T, bool> predicate)
     {
         lock (_lock)
         {
             return _queue.Any(predicate);
-        }
-    }
-
-    public int CountWhere(Func<T, bool> predicate)
-    {
-        lock (_lock)
-        {
-            return _queue.Count(predicate);
         }
     }
     

@@ -10,6 +10,7 @@ using MFAAvalonia.ViewModels.Windows;
 using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 #if WINDOWS
 using SharpDX;
@@ -24,11 +25,29 @@ public partial class PerformanceUserControlModel : ViewModelBase
 
     protected override void Initialize()
     {
-        _gpuInitCompleted = false;
-        GpuOption = GpuOptions[GpuIndex].Other;
+        ConfigurationManager.ApplyProfilePreferences(ApplyProfilePreferences);
         _gpuInitCompleted = true;
         base.Initialize();
     }
+
+    internal void ApplyProfilePreferences()
+    {
+        var config = ConfigurationManager.Current;
+        UseDirectML = config.GetValue(ConfigurationKeys.UseDirectML, false);
+        foreach (var option in GpuOptions) option.Dispose();
+        GpuOptions = new(GetGpuDevices(UseDirectML).Select(ToGpuOption));
+        GpuIndex = ValidGpuIndex(config.GetValue(ConfigurationKeys.GPUOption, 0), GpuOptions.Count);
+        GpuOption = GpuOptions[GpuIndex].Other;
+    }
+
+    internal GpuDeviceOption GetProfileGpuOption(MFAConfiguration preferences)
+    {
+        var devices = GetGpuDevices(preferences.GetValue(ConfigurationKeys.UseDirectML, false));
+        return devices[ValidGpuIndex(preferences.GetValue(ConfigurationKeys.GPUOption, 0), devices.Count)];
+    }
+
+    private static int ValidGpuIndex(int index, int count) => index >= 0 && index < count ? index : 0;
+
     //禁用切换GPU
     [ObservableProperty] public bool _isDirectMLSupported = false;
 
@@ -75,25 +94,15 @@ public partial class PerformanceUserControlModel : ViewModelBase
 #endif
     partial void OnUseDirectMLChanged(bool value) => HandlePropertyChanged(ConfigurationKeys.UseDirectML, value, (v) =>
     {
-        if (!IsDirectMLSupported)
+        if (ConfigurationManager.IsApplyingProfilePreferences || !IsDirectMLSupported)
             return;
         if (v)
         {
 #if WINDOWS
             if (GpuOptions.Count == 2)
             {
-                var gpus = new List<LocalizationViewModel<GpuDeviceOption>>();
-
-                var adapters = GetCompatibleAdapters();
-                foreach (var adapter in adapters)
-                {
-                    gpus.Add(new LocalizationViewModel<GpuDeviceOption>(adapter.AdapterName)
-                    {
-                        Other = new GpuDeviceOption(adapter)
-                    });
-                }
-                GpuOptions.InsertRange(1, gpus);
-                ConfigurationManager.TrySetActiveConfigValue(ConfigurationKeys.GPUs, GpuOptions);
+                GpuOptions.InsertRange(1, GetCompatibleAdapters().Select(adapter => ToGpuOption(new(adapter))));
+                ConfigurationManager.Current.SetValue(ConfigurationKeys.GPUs, GpuOptions);
                 MaaProcessorManager.Instance.Current.SetTasker();
             }
 #endif
@@ -113,14 +122,24 @@ public partial class PerformanceUserControlModel : ViewModelBase
                 }
                 while (GpuOptions.Count > 2)
                 {
+                    GpuOptions[1].Dispose();
                     GpuOptions.RemoveAt(1);
                 }
 
-                ConfigurationManager.TrySetActiveConfigValue(ConfigurationKeys.GPUs, GpuOptions);
+                ConfigurationManager.Current.SetValue(ConfigurationKeys.GPUs, GpuOptions);
             }
         }
 
     });
+
+    [ObservableProperty] private bool _preventSleep = ConfigurationManager.Current.GetValue(ConfigurationKeys.PreventSleep, false);
+
+    partial void OnPreventSleepChanged(bool value) => HandlePropertyChanged(ConfigurationKeys.PreventSleep, value, (v) =>
+    {
+        SystemSleepHelper.ApplyPreventSleep(v);
+    });
+
+    public bool IsWindows => OperatingSystem.IsWindows();
 
     public class GpuDeviceOption
     {
@@ -147,42 +166,37 @@ public partial class PerformanceUserControlModel : ViewModelBase
         public bool IsDirectML;
     }
 
-    [ObservableProperty] private AvaloniaList<LocalizationViewModel<GpuDeviceOption>> _gpuOptions =
-    [
-        new("GpuOptionAuto")
-        {
-            Other = GpuDeviceOption.Auto,
-        },
-        new("GpuOptionDisable")
-        {
-            Other = GpuDeviceOption.CPU
-        }
-    ];
-    // ConfigurationManager.Current.GetValue(ConfigurationKeys.GPUs, new AvaloniaList<LocalizationViewModel<GpuDeviceOption>>
-    // {
-    //     new("GpuOptionAuto")
-    //     {
-    //         Other = GpuDeviceOption.Auto,
-    //     },
-    //     new("GpuOptionDisable")
-    //     {
-    //         Other = GpuDeviceOption.CPU
-    //     }
-    // }, null, new UniversalEnumConverter<InferenceDevice>());
+    private List<GpuDeviceOption> GetGpuDevices(bool useDirectML)
+    {
+        var devices = new List<GpuDeviceOption> { GpuDeviceOption.Auto };
+#if WINDOWS
+        if (useDirectML)
+            devices.AddRange(GetCompatibleAdapters().Select(adapter => new GpuDeviceOption(adapter)));
+#endif
+        devices.Add(GpuDeviceOption.CPU);
+        return devices;
+    }
+
+    private static LocalizationViewModel<GpuDeviceOption> ToGpuOption(GpuDeviceOption device) => new(
+        device.IsDirectML ? device.Adapter.AdapterName : device.Device == InferenceDevice.CPU ? "GpuOptionDisable" : "GpuOptionAuto")
+    { Other = device };
+
+    [ObservableProperty] private AvaloniaList<LocalizationViewModel<GpuDeviceOption>> _gpuOptions = new();
 
     partial void OnGpuOptionsChanged(AvaloniaList<LocalizationViewModel<GpuDeviceOption>> value) => HandlePropertyChanged(ConfigurationKeys.GPUs, value);
 
     [ObservableProperty] private int _gpuIndex = ConfigurationManager.Current.GetValue(ConfigurationKeys.GPUOption, 0);
-    partial void OnGpuIndexChanged(int value) => HandlePropertyChanged(ConfigurationKeys.GPUOption, value, () =>
+    partial void OnGpuIndexChanged(int value)
     {
-        GpuOption = GpuOptions[value].Other;
-    });
+        if (value < 0 || value >= GpuOptions.Count) return;
+        HandlePropertyChanged(ConfigurationKeys.GPUOption, value, () => GpuOption = GpuOptions[value].Other);
+    }
 
     [ObservableProperty] private GpuDeviceOption? _gpuOption;
 
     partial void OnGpuOptionChanged(GpuDeviceOption? value)
     {
-        if (!_gpuInitCompleted)
+        if (!_gpuInitCompleted || ConfigurationManager.IsApplyingProfilePreferences)
         {
             return;
         }
@@ -214,19 +228,19 @@ public partial class PerformanceUserControlModel : ViewModelBase
             {
                 var v1 = resource.SetOption_InferenceExecutionProvider(InferenceExecutionProvider.DirectML);
                 var v2 = resource.SetOption_InferenceDevice(option.Adapter.AdapterId);
-                LoggerHelper.Info($"{"Use DirectML: " + (v1 && v2 ? "succeed" : "failed")}");
+                LoggerHelper.Info("启用 DirectML：" + (v1 && v2 ? "成功" : "失败"));
             }
             else if (option.Device == InferenceDevice.CPU)
             {
                 var v1 = resource.SetOption_InferenceExecutionProvider(InferenceExecutionProvider.CPU);
                 var v2 = resource.SetOption_InferenceDevice(option.Device);
-                LoggerHelper.Info($"{"Use CPU: " + (v1 && v2 ? "succeed" : "failed")}");
+                LoggerHelper.Info("启用 CPU 推理：" + (v1 && v2 ? "成功" : "失败"));
             }
             else
             {
                 var v1 = resource.SetOption_InferenceExecutionProvider(InferenceExecutionProvider.Auto);
                 var v2 = resource.SetOption_InferenceDevice(option.Device);
-                LoggerHelper.Info($"{"Use GPU: " + (v1 && v2 ? "succeed" : "failed")}");
+                LoggerHelper.Info("启用 GPU 推理：" + (v1 && v2 ? "成功" : "失败"));
             }
         }
     }
