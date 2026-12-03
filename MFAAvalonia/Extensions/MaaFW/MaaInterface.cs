@@ -169,6 +169,9 @@ public partial class MaaInterface
         [JsonProperty("pipeline_type")]
         public string? PipelineType { get; set; }
 
+        [JsonProperty("yuanhub_account", NullValueHandling = NullValueHandling.Ignore)]
+        public string? YuanHubAccount { get; set; }
+
         /// <summary>正则表达式，用于校验用户输入</summary>
         [JsonProperty("verify")]
         public string? Verify { get; set; }

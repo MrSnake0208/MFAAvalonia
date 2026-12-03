@@ -5,6 +5,7 @@ using MFAAvalonia.Extensions;
 using MFAAvalonia.Helper;
 using MFAAvalonia.ViewModels.Pages;
 using MFAAvalonia.ViewModels.Windows;
+using MFAAvalonia.YuanHub;
 using Microsoft.Win32.SafeHandles;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -38,6 +39,7 @@ public class AgentContext
     public SafeJobHandle? JobHandle { get; set; }
     public readonly Lock JobLock = new();
     public MaaInterface.MaaInterfaceAgent? Config { get; set; }
+    internal bool HasYuanHubPipe { get; set; }
 
     [SupportedOSPlatform("windows")]
     public sealed class SafeJobHandle : SafeHandleZeroOrMinusOneIsInvalid
@@ -270,6 +272,11 @@ public static class AgentHelper
         var shouldAddUnbufferedFlag = isPythonProcess
             && replacedArgs.Any(arg => arg.EndsWith(".py", StringComparison.OrdinalIgnoreCase))
             && !replacedArgs.Any(arg => string.Equals(arg, "-u", StringComparison.OrdinalIgnoreCase));
+        ctx.HasYuanHubPipe = YuanHubAccounts.Enabled && rawArgs.Any(arg =>
+        {
+            var script = arg.Replace('\\', '/');
+            return script == "agent/main.py" || script.EndsWith("/agent/main.py", StringComparison.OrdinalIgnoreCase);
+        });
 
         var startInfo = new ProcessStartInfo
         {
@@ -279,11 +286,17 @@ public static class AgentHelper
             UseShellExecute = false,
             RedirectStandardError = true,
             RedirectStandardOutput = true,
+            RedirectStandardInput = ctx.HasYuanHubPipe,
             StandardErrorEncoding = Encoding.UTF8,
             StandardOutputEncoding = Encoding.UTF8,
             WindowStyle = ProcessWindowStyle.Hidden,
             CreateNoWindow = true
         };
+        if (ctx.HasYuanHubPipe)
+        {
+            startInfo.StandardInputEncoding = new UTF8Encoding(false);
+            startInfo.Environment[YuanHubRuntime.AgentPipeVariable] = "1";
+        }
 
         startInfo.Environment["MFA_INSTANCE_ID"] = processor.InstanceId;
         startInfo.Environment["MFA_INSTANCE_NAME"] =
@@ -322,7 +335,11 @@ public static class AgentHelper
 
                 var readToken = ResetReadCancellation(ctx).Token;
                 TaskManager.RunTaskAsync(() => ReadProcessStreamAsync(ctx.Process.StandardOutput.BaseStream,
-                    line => HandleOutputLine(line, processor, "Stdout"), readToken), token: readToken, noMessage: true);
+                    line =>
+                    {
+                        if (line == null || !ctx.HasYuanHubPipe || !processor.YuanHub.HandleAgentLine(line, processor))
+                            HandleOutputLine(line, processor, "Stdout");
+                    }, readToken), token: readToken, noMessage: true);
                 TaskManager.RunTaskAsync(() => ReadProcessStreamAsync(ctx.Process.StandardError.BaseStream,
                     line => HandleOutputLine(line, processor, "StdErr"), readToken), token: readToken, noMessage: true);
 

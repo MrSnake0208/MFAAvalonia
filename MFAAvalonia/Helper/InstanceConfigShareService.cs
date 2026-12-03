@@ -1,5 +1,6 @@
 using MFAAvalonia.Extensions.MaaFW;
 using MFAAvalonia.Helper.Converters;
+using MFAAvalonia.YuanHub;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using System;
@@ -37,10 +38,17 @@ public static class InstanceConfigShareService
         foreach (var option in share.Descendants().OfType<JObject>().ToList())
         {
             if (option["data"] is not JObject data || option["name"]?.Type != JTokenType.String) continue;
-            var fields = definitions?.GetValueOrDefault((string)option["name"]!)?.Inputs;
+            var name = (string)option["name"]!;
+            if (YuanHubAccountMigration.IsAccountOption(name))
+            {
+                option.Remove("data");
+                continue;
+            }
+            var fields = definitions?.GetValueOrDefault(name)?.Inputs;
             foreach (var property in data.Properties().Where(property =>
                 property.Value is JObject envelope && envelope["encrypted"] != null
-                || fields?.Any(input => input.IsPassword && input.Name == property.Name) == true).ToList())
+                || fields?.Any(input => (input.IsPassword || YuanHubAccounts.IsAccountInput(input))
+                    && input.Name == property.Name) == true).ToList())
                 property.Remove();
         }
         var json = share.ToString(Formatting.None);
@@ -79,7 +87,11 @@ public static class InstanceConfigShareService
             var instanceName = Uri.UnescapeDataString(parts[1]);
             var compressed = FromBase64Url(string.Join('/', parts.Skip(2)));
             var json = Encoding.UTF8.GetString(Decompress(compressed));
-            var payload = JsonConvert.DeserializeObject<InstanceConfigSharePayload>(json, SerializerSettings);
+            var shared = JObject.Parse(json);
+            foreach (var option in shared.Descendants().OfType<JObject>().ToList())
+                if (option["name"]?.Type == JTokenType.String && YuanHubAccountMigration.IsAccountOption((string?)option["name"]))
+                    option.Remove("data");
+            var payload = shared.ToObject<InstanceConfigSharePayload>(JsonSerializer.Create(SerializerSettings));
             if (payload?.Tasks == null)
                 throw new JsonSerializationException("Missing task list.");
 

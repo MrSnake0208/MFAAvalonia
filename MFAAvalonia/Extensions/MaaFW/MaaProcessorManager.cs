@@ -8,6 +8,7 @@ using MFAAvalonia.Helper;
 using MFAAvalonia.Helper.Converters;
 using MFAAvalonia.ViewModels.Pages;
 using MFAAvalonia.ViewModels.UsersControls.Settings;
+using MFAAvalonia.YuanHub;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
@@ -73,7 +74,10 @@ public sealed class MaaProcessorManager
         return CreateInstance(CreateUniqueId(), setCurrent);
     }
 
-    public MaaProcessor CreateInstance(string instanceId, bool setCurrent = true)
+    public MaaProcessor CreateInstance(string instanceId, bool setCurrent = true) =>
+        CreateInstance(instanceId, setCurrent, selectDefaultAccount: true);
+
+    internal MaaProcessor CreateInstance(string instanceId, bool setCurrent, bool selectDefaultAccount)
     {
         if (string.IsNullOrWhiteSpace(instanceId))
         {
@@ -100,6 +104,7 @@ public sealed class MaaProcessorManager
                     _instanceNames[instanceId] = name;
                     processor.InstanceConfiguration.SetValue(ConfigurationKeys.InstanceName, name);
                 }
+                if (selectDefaultAccount) YuanHubAccountMigration.ApplyNewInstanceDefault(processor);
                 SaveInstanceConfig();
             }
         }
@@ -304,6 +309,8 @@ public sealed class MaaProcessorManager
             {
                 return false;
             }
+            if (YuanHubAccounts.Enabled && YuanHubAccountMigration.HasInstanceReference(root))
+                return false;
 
             return true;
         }
@@ -951,6 +958,7 @@ public sealed class MaaProcessorManager
                         // 保存实例名称到配置文件
                         processor.InstanceConfiguration.SetValue(ConfigurationKeys.InstanceName, instanceName);
                         ApplyPresetSettings(processor, preset, i);
+                        YuanHubAccountMigration.ApplyNewInstanceDefault(processor);
                         // 先应用 preset，再写入专属配置，避免 preset 命令覆盖模板设置。
 
                         LoggerHelper.Info($"[初始化] 基于 preset '{preset.Name}' 创建实例 {instanceId} (显示名称: {instanceName})");
@@ -1006,6 +1014,7 @@ public sealed class MaaProcessorManager
                 LoadSingleInstance("default");
                 Current = _instances["default"];
                 Current.InstanceConfiguration.SetValue(ConfigurationKeys.InstanceName, _instanceNames["default"]);
+                YuanHubAccountMigration.ApplyNewInstanceDefault(Current);
                 SaveInstanceConfig();
                 _pendingInstanceIds.Clear();
                 _isLazyLoadingComplete = true;

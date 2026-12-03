@@ -2339,4 +2339,33 @@
     <data name="AutoStartUnavailableInMultiInstance" xml:space="preserve">
         <value>自启动任务在多开模式下不可用</value>
     </data>
+    <data name="YuanHubAccounts" xml:space="preserve"><value>YuanHub 账号</value></data>
+    <data name="YuanHubSettingsHint" xml:space="preserve"><value>从 YuanHub「账号与连接码」复制连接码。添加后，在实例或任务中选择账号；替换连接码也从这里添加。</value></data>
+    <data name="YuanHubEmpty" xml:space="preserve"><value>还没有添加 YuanHub 账号。</value></data>
+    <data name="YuanHubAdd" xml:space="preserve"><value>添加账号</value></data>
+    <data name="YuanHubAddChoice" xml:space="preserve"><value>＋添加账号…</value></data>
+    <data name="YuanHubCode" xml:space="preserve"><value>YuanHub 连接码</value></data>
+    <data name="YuanHubOptionalNote" xml:space="preserve"><value>本地备注（可选，最多 20 字）</value></data>
+    <data name="YuanHubEditNote" xml:space="preserve"><value>编辑备注</value></data>
+    <data name="YuanHubSaveNote" xml:space="preserve"><value>保存备注</value></data>
+    <data name="YuanHubWebsiteLine" xml:space="preserve"><value>网站：{0} · {1}</value></data>
+    <data name="YuanHubVerifyAndSave" xml:space="preserve"><value>核验并保存</value></data>
+    <data name="YuanHubChecking" xml:space="preserve"><value>正在核验连接码…</value></data>
+    <data name="YuanHubInvalidCode" xml:space="preserve"><value>连接码无效或已停用</value></data>
+    <data name="YuanHubNetworkError" xml:space="preserve"><value>暂时无法连接 YuanHub，请稍后再试</value></data>
+    <data name="YuanHubStorageError" xml:space="preserve"><value>无法读取或更新部分 YuanHub 账号设置，请检查配置目录后重新打开 MaaYuan。</value></data>
+    <data name="YuanHubReplace" xml:space="preserve"><value>替换连接码</value></data>
+    <data name="YuanHubReplaceQuestion" xml:space="preserve"><value>已有 {0} 的连接码，替换为新码吗？</value></data>
+    <data name="YuanHubDelete" xml:space="preserve"><value>删除账号</value></data>
+    <data name="YuanHubDeleteQuestion" xml:space="preserve"><value>删除「{0}」及本地备注？使用该账号的位置需要重新选择才能同步到 YuanHub。</value></data>
+    <data name="YuanHubDeleteInUse" xml:space="preserve"><value>请先结束正在使用这个账号的任务，再删除账号。</value></data>
+    <data name="YuanHubReferencedBy" xml:space="preserve"><value>正在引用该账号的实例和任务：</value></data>
+    <data name="YuanHubFollowInstance" xml:space="preserve"><value>跟随实例（{0}）</value></data>
+    <data name="YuanHubDoNotSync" xml:space="preserve"><value>不同步</value></data>
+    <data name="YuanHubUnselected" xml:space="preserve"><value>未选择</value></data>
+    <data name="YuanHubDeleted" xml:space="preserve"><value>账号已删除，请重新选择</value></data>
+    <data name="YuanHubPending" xml:space="preserve"><value>待核验</value></data>
+    <data name="YuanHubValid" xml:space="preserve"><value>有效</value></data>
+    <data name="YuanHubInvalid" xml:space="preserve"><value>已失效</value></data>
+    <data name="YuanHubUnverified" xml:space="preserve"><value>暂未核验</value></data>
 </root>

@@ -483,7 +483,7 @@ public partial class InstanceTabBar : UserControl
             });
             config.RemoveValue(ConfigurationKeys.InstancePresetKey);
 
-            var processor = MaaProcessorManager.Instance.CreateInstance(newId, false);
+            var processor = MaaProcessorManager.Instance.CreateInstance(newId, false, selectDefaultAccount: false);
             var instanceName = string.IsNullOrWhiteSpace(result.InstanceName)
                 ? MaaProcessorManager.Instance.GetInstanceName(newId)
                 : result.InstanceName;
@@ -569,7 +569,7 @@ public partial class InstanceTabBar : UserControl
         {
             var file = await storage.SaveFilePickerAsync(new FilePickerSaveOptions
             {
-                Title = "导出完整实例备份（含连接设置和连接码，请勿分享）",
+                Title = "导出完整实例备份（含连接设置，请勿分享）",
                 SuggestedFileName = $"{InstanceConfigShareService.SanitizeFileName(tab.Name)}.mfa-instance.json",
                 FileTypeChoices = [DesktopBackupFile]
             });

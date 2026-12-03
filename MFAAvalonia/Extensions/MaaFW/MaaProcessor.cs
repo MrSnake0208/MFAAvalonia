@@ -12,6 +12,7 @@ using MFAAvalonia.Helper.Converters;
 using MFAAvalonia.ViewModels.Other;
 using MFAAvalonia.ViewModels.Pages;
 using MFAAvalonia.Views.Windows;
+using MFAAvalonia.YuanHub;
 using Microsoft.WindowsAPICodePack.Taskbar;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -41,6 +42,7 @@ namespace MFAAvalonia.Extensions.MaaFW;
 #pragma warning disable CA1416 //  可在 'linux', 'macOS/OSX', 'windows' 上访问此调用站点。
 public class MaaProcessor
 {
+    internal YuanHubRuntime YuanHub { get; } = new();
     #region 属性
 
     public const string ConnectionFailedAfterAllRetriesMessage = "Connection failed after all retries";
@@ -318,7 +320,14 @@ public class MaaProcessor
         string weight = "Regular",
         bool changeColor = true,
         bool showTime = true,
-        bool useMarkdown = false)
+        bool useMarkdown = false) =>
+        AddLog(content, brush, weight, changeColor, showTime, useMarkdown, persist: true);
+
+    internal void AddPrivateLog(string content) =>
+        AddLog(content, null, "Regular", true, true, false, persist: false);
+
+    private void AddLog(string content, IBrush? brush, string weight, bool changeColor,
+        bool showTime, bool useMarkdown, bool persist)
     {
         brush ??= Brushes.Black;
 
@@ -394,9 +403,12 @@ public class MaaProcessor
                 UseMarkdown = useMarkdown
             };
             LogItemViewModels.Add(log);
-            PublishPlatformLog(log);
-            using var logScope = BeginInstanceLogScope("MonitorLog", "Monitor");
-            LoggerHelper.Info($"[Record] {content}");
+            if (persist)
+            {
+                PublishPlatformLog(log);
+                using var logScope = BeginInstanceLogScope("MonitorLog", "Monitor");
+                LoggerHelper.Info($"[Record] {content}");
+            }
 
             TrimExcessLogs();
         });
@@ -4101,6 +4113,7 @@ public class MaaProcessor
         //     set;
         // }
         public string? Param { get; set; }
+        internal YuanHubTaskSelection? YuanHubSelection { get; init; }
         public DragItemViewModel? SourceItem { get; set; }
         public long RunId { get; set; }
     }
@@ -4177,7 +4190,8 @@ public class MaaProcessor
         //
         // var tasks = JsonConvert.DeserializeObject<Dictionary<string, MaaNode>>(json, settings);
         // tasks = tasks.MergeMaaNodes(taskModels);
-        var logParams = Interface?.Option?.Values.Any(option => option.Inputs?.Any(input => input.IsPassword) == true) == true
+        var logParams = taskModels.YuanHubSelection != null
+            || Interface?.Option?.Values.Any(option => option.Inputs?.Any(input => input.IsPassword) == true) == true
             ? "[REDACTED]" : taskParams;
         LoggerHelper.Info($"[任务管线合并] 任务#{index} 名称=[{task.Name ?? task.InterfaceItem?.Name ?? "<未命名>"}] 入口=[{task.InterfaceItem?.Entry ?? "<空>"}] 参数={logParams}");
         return new NodeAndParam
@@ -4188,6 +4202,7 @@ public class MaaProcessor
             Count = task.InterfaceItem?.Repeatable == true ? (task.InterfaceItem?.RepeatCount ?? 1) : 1,
             // Tasks = tasks,
             Param = taskParams,
+            YuanHubSelection = taskModels.YuanHubSelection,
             SourceItem = task,
             RunId = runId
         };
@@ -4509,21 +4524,26 @@ public class MaaProcessor
                     token.ThrowIfCancellationRequested();
                     // if (task.Tasks != null)
                     //     NodeDictionary = task.Tasks;
-                    return await TryRunTasksAsync(MaaTasker, task.Entry, task.Param, token);
+                    return await TryRunTasksAsync(MaaTasker, task.Entry, task.Param, task.YuanHubSelection, token);
                 }, task.Count ?? 1, task.SourceItem, task.RunId
             ));
         }
     }
 
-    async private Task<MaaJobStatus> TryRunTasksAsync(MaaTasker? maa, string? task, string? param, CancellationToken token)
+    async private Task<MaaJobStatus> TryRunTasksAsync(MaaTasker? maa, string? task, string? param,
+        YuanHubTaskSelection? yuanHubSelection, CancellationToken token)
     {
         if (maa == null || task == null) return MaaJobStatus.Invalid;
+
+        var postedParams = yuanHubSelection == null ? param : await YuanHub.AttachAsync(param, yuanHubSelection,
+            _agentContexts.FirstOrDefault(context => context.HasYuanHubPipe)?.Process, token);
+        token.ThrowIfCancellationRequested();
 
         // Bootstrap the first boundary before posting a potentially instant
         // real task. Later boundaries are already protected by the previous hold.
         if (ShouldUseQueueHold(maa) && _queueHold.Outstanding == null)
             _queueHold.Replace(PostQueueHold(maa, param));
-        var job = maa.AppendTask(task, param ?? "{}");
+        var job = maa.AppendTask(task, postedParams ?? "{}");
         // 先投真任务、再投它的占位、最后放行上一个占位：内核在任务之间看到的队列始终不空。
         // 真任务没投进去时保留上一个占位，由下一个真任务或队列收尾放行。
         if (job.Id != 0)

@@ -1,4 +1,5 @@
 using MFAAvalonia.Helper;
+using MFAAvalonia.YuanHub;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using System;
@@ -129,9 +130,19 @@ public static class OptionParameterMerger
                 string? pipelineOverride = selectOption.PipelineOverride;
                 if (interfaceOption.PipelineOverride != null)
                 {
-                    pipelineOverride = interfaceOption.GenerateProcessedPipeline(
-                        OptionValues.GetFieldValues(interfaceOption, selectOption));
-                    selectOption.PipelineOverride = pipelineOverride;
+                    var values = OptionValues.GetFieldValues(interfaceOption, selectOption);
+                    var accountInput = interfaceOption.Inputs?.FirstOrDefault(YuanHubAccounts.IsAccountInput);
+                    if (accountInput != null)
+                    {
+                        var selection = taskModels.YuanHubSelection ??= new();
+                        var saved = values[YuanHubAccounts.Field];
+                        var reference = YuanHubAccounts.IsReference(saved) ? saved : "";
+                        if (accountInput.YuanHubAccount == "task") selection.Task = reference;
+                        else selection.Instance = reference;
+                        values[YuanHubAccounts.Field] = "";
+                    }
+                    pipelineOverride = interfaceOption.GenerateProcessedPipeline(values);
+                    if (accountInput == null) selectOption.PipelineOverride = pipelineOverride;
                 }
 
                 if (!string.IsNullOrWhiteSpace(pipelineOverride) && pipelineOverride != "{}")
@@ -225,7 +236,12 @@ public static class OptionParameterMerger
             if (definition.IsCheckbox)
                 result[name] = JToken.FromObject(OptionValues.GetSelectedCases(definition, value));
             else if (definition.IsInput || definition.IsHotkey)
-                result[name] = JObject.FromObject(OptionValues.GetFieldValues(definition, value));
+            {
+                var fields = OptionValues.GetFieldValues(definition, value);
+                foreach (var input in (definition.Inputs ?? []).Where(YuanHubAccounts.IsAccountInput))
+                    fields.Remove(input.Name!);
+                result[name] = JObject.FromObject(fields);
+            }
             else
             {
                 if (!OptionValues.TryGetCaseIndex(definition, value, out var index, out var error))

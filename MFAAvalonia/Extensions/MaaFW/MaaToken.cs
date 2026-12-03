@@ -1,5 +1,6 @@
 ﻿using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using MFAAvalonia.YuanHub;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -7,6 +8,7 @@ namespace MFAAvalonia.Extensions.MaaFW;
 
 public class MaaToken
 {
+    internal YuanHubTaskSelection? YuanHubSelection { get; set; }
     private List<Dictionary<string, JToken>> Tokens = [];
 
 

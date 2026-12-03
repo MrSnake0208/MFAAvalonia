@@ -18,6 +18,7 @@ using MFAAvalonia.Helper.ValueType;
 using MFAAvalonia.ViewModels.Pages;
 using MFAAvalonia.ViewModels.UsersControls.Settings;
 using MFAAvalonia.Views.UserControls;
+using MFAAvalonia.YuanHub;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using System;
@@ -168,6 +169,15 @@ public class TaskOptionGenerator(TaskQueueViewModel viewModel, Action saveConfig
                 var label = CreateLabelPanel(input.Label ?? definition.Label ?? name, name, input.Description ?? definition.Description);
                 label.MinWidth = 0;
                 ((TextBlock)label.Children[0]).FontWeight = FontWeight.Bold;
+                var field = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 0, 12, 0) };
+                field.Children.Add(label);
+                if (YuanHubAccounts.IsAccountInput(input))
+                {
+                    field.Children.Add(CreateYuanHubSelector(input, option, () => viewModel.SaveInlineResourceInput(row, option),
+                        () => ReferenceEquals(viewModel.CurrentResourceOptionRow, row)));
+                    panel.Children.Add(field);
+                    continue;
+                }
                 var textBox = new TextBox
                 {
                     Width = 260,
@@ -183,14 +193,33 @@ public class TaskOptionGenerator(TaskQueueViewModel viewModel, Action saveConfig
                     if (!CanEditOptions || !ReferenceEquals(viewModel.CurrentResourceOptionRow, row)) return;
                     HandleStringInputChange(textBox, input, option, definition, () => viewModel.SaveInlineResourceInput(row, option));
                 };
-                var field = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 0, 12, 0) };
-                field.Children.Add(label);
                 field.Children.Add(textBox);
                 if (input.IsPassword)
                     field.Children.Add(CreatePasswordReveal(textBox));
                 panel.Children.Add(field);
             }
         }
+    }
+
+    private ComboBox CreateYuanHubSelector(MaaInterface.MaaInterfaceOptionInput input,
+        MaaInterface.MaaInterfaceSelectOption option, Action save, Func<bool>? isCurrent = null)
+    {
+        string? InstanceReference() => viewModel.CurrentResourceOptionRow?.ResourceItem?.SelectOptions
+            ?.FirstOrDefault(selection => selection.Name == YuanHubAccounts.InstanceOption)
+            ?.Data?.GetValueOrDefault(YuanHubAccounts.Field);
+
+        var box = YuanHubAccountControls.CreateSelector(
+            LanguageHelper.GetLocalizedDisplayName(input.DisplayName, input.Name),
+            () => option.Data?.GetValueOrDefault(YuanHubAccounts.Field), reference =>
+            {
+                (option.Data ??= new())[YuanHubAccounts.Field] = reference;
+                save();
+                YuanHubAccounts.NotifySelectionChanged();
+            }, () => YuanHubAccounts.Enabled && CanEditOptions && isCurrent?.Invoke() != false,
+            input.YuanHubAccount == "task" ? InstanceReference : null);
+        if (YuanHubAccounts.Enabled) BindIdleEnabled(box);
+        else box.IsEnabled = false;
+        return box;
     }
 
     private Button CreatePasswordReveal(TextBox input)
@@ -573,7 +602,18 @@ public class TaskOptionGenerator(TaskQueueViewModel viewModel, Action saveConfig
 
             var currentValue = currentValues[input.Name];
 
-            if (input.UseBooleanSwitch)
+            if (YuanHubAccounts.IsAccountInput(input))
+            {
+                var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), Margin = OptionRowMargin };
+                var label = CreateLabelPanel(input.DisplayName, input.Name, input.Description);
+                var editor = CreateYuanHubSelector(input, option, saveConfigurationAction);
+                Grid.SetColumn(editor, 1);
+                AddResponsiveBehavior(row, label, editor);
+                row.Children.Add(label);
+                row.Children.Add(editor);
+                container.Children.Add(row);
+            }
+            else if (input.UseBooleanSwitch)
             {
                 container.Children.Add(CreateBoolInputControl(input, currentValue, option, interfaceOption, resetContext, allowReset));
             }
@@ -1560,7 +1600,8 @@ public class TaskOptionGenerator(TaskQueueViewModel viewModel, Action saveConfig
     
     private void UpdatePipeline(MaaInterface.MaaInterfaceSelectOption option, MaaInterface.MaaInterfaceOption interfaceOption)
     {
-        if (interfaceOption.PipelineOverride != null)
+        if (interfaceOption.PipelineOverride != null
+            && interfaceOption.Inputs?.Any(YuanHubAccounts.IsAccountInput) != true)
         {
              option.PipelineOverride = interfaceOption.GenerateProcessedPipeline(
                  OptionValues.GetFieldValues(interfaceOption, option));

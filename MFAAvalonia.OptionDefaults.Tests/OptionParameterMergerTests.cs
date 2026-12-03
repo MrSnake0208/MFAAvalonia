@@ -55,36 +55,34 @@ public class OptionParameterMergerTests
     }
 
     [Theory]
-    [InlineData("Yes", "task-example", "task-example")]
-    [InlineData("Yes", "", "instance-example")]
-    [InlineData("No", "task-example", "instance-example")]
-    public void YuanHubTaskCodeDoesNotReplaceInstanceCode(string enabled, string taskCode, string expected)
+    [InlineData("yuanhub:acc_task", "yuanhub:acc_task")]
+    [InlineData("", "yuanhub:acc_instance")]
+    [InlineData("yuanhub:deleted", "yuanhub:deleted")]
+    public void YuanHubAccountSelectionStaysOutOfNativePipeline(string taskAccount, string expected)
     {
         var catalogue = new MaaInterface
         {
             Option = JsonConvert.DeserializeObject<Dictionary<string, MaaInterface.MaaInterfaceOption>>(
                 """
                 {
-                  "连接码":{"type":"input","inputs":[{"name":"token","secret":true}],
+                  "连接码":{"type":"input","inputs":[{"name":"token","yuanhub_account":"instance"}],
                     "pipeline_override":{"在线上传认证":{"attach":{"token":"{token}"}}}},
-                  "本任务使用其他连接码":{"type":"switch","default_case":"No",
-                    "cases":[{"name":"No"},{"name":"Yes","option":["本任务连接码"]}]},
-                  "本任务连接码":{"type":"input","inputs":[{"name":"token","secret":true}],
+                  "同步账号":{"type":"input","inputs":[{"name":"token","yuanhub_account":"task"}],
                     "pipeline_override":{"在线上传认证":{"attach":{"task_token":"{token}"}}}}
                 }
                 """)
         };
-        var toggle = Select("本任务使用其他连接码", enabled);
-        toggle.SubOptions = [Fields("本任务连接码", ("token", taskCode))];
         var overrides = new MaaToken();
         OptionParameterMerger.MergeScopes(overrides, catalogue, "模拟器", "简中（游戏界面）",
-            null, [Fields("连接码", ("token", "instance-example"))], null, [toggle]);
+            null, [Fields("连接码", ("token", "yuanhub:acc_instance"))], null,
+            [Fields("同步账号", ("token", taskAccount))]);
 
         var pieces = JArray.Parse(overrides.ToString());
-        Assert.Equal("instance-example", pieces[0]!["在线上传认证"]!["attach"]!["token"]!.Value<string>());
-        var task = pieces.Select(piece => (string?)piece["在线上传认证"]?["attach"]?["task_token"]).LastOrDefault();
-        Assert.Equal(expected, string.IsNullOrWhiteSpace(task) ? "instance-example" : task);
-        Assert.Equal(enabled == "Yes" ? 2 : 1, pieces.Count);
+        Assert.Equal("", pieces[0]!["在线上传认证"]!["attach"]!["token"]!.Value<string>());
+        Assert.Equal("", pieces[1]!["在线上传认证"]!["attach"]!["task_token"]!.Value<string>());
+        Assert.Equal("yuanhub:acc_instance", overrides.YuanHubSelection!.Instance);
+        Assert.Equal(expected, overrides.YuanHubSelection.Effective);
+        Assert.Equal(2, pieces.Count);
     }
 
     [Fact]

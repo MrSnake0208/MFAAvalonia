@@ -16,7 +16,8 @@
     xmlns:settings="clr-namespace:MFAAvalonia.Views.UserControls.Settings"
     xmlns:suki="https://github.com/kikipoulet/SukiUI"
     xmlns:userControls="clr-namespace:MFAAvalonia.Views.UserControls"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:yuanhub="clr-namespace:MFAAvalonia.YuanHub">
     <Design.DataContext>
         <pages:SettingsViewModel />
     </Design.DataContext>
@@ -48,6 +49,9 @@
                     <suki:SettingsLayoutItem
                         Content="{extensions:ServiceProvider ServiceType={x:Type settings:ConnectSettingsUserControl}}"
                         Header="{markup:I18n {x:Static helper:LangKeys.ConnectionSettings}}" />
+                    <suki:SettingsLayoutItem x:Name="YuanHubSettings" Header="{markup:I18n {x:Static yuanhub:YuanHubAccountSettings.TitleKey}}">
+                        <yuanhub:YuanHubAccountSettings />
+                    </suki:SettingsLayoutItem>
                     <suki:SettingsLayoutItem
                         Content="{extensions:ServiceProvider ServiceType={x:Type settings:StartSettingsUserControl}}"
                         Header="{markup:I18n {x:Static helper:LangKeys.StartupSettings}}" />

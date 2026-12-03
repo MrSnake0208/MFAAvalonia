@@ -18,6 +18,7 @@ using MFAAvalonia.Views.Pages;
 using MFAAvalonia.Views.UserControls;
 using MFAAvalonia.Views.UserControls.Settings;
 using MFAAvalonia.Views.Windows;
+using MFAAvalonia.YuanHub;
 using Microsoft.Extensions.DependencyInjection;
 using SukiUI.Dialogs;
 using SukiUI.Toasts;
@@ -144,6 +145,7 @@ public partial class App : Application
             LoggerHelper.InitializeLogger();
             if (!IsRuntimeMissingMode && !IsTempDirMode)
             {
+                YuanHubAccounts.Initialize();
                 DesktopConfigMigration.Run();
                 _ = MaaProcessor.Toolkit;
                 _ = MaaProcessor.Global;
@@ -233,6 +235,7 @@ public partial class App : Application
                 desktop.MainWindow = window;
 
                 TrayIconManager.InitializeTrayIcon(this, Instances.RootView, Instances.RootViewModel);
+                Dispatcher.UIThread.Post(async () => await YuanHubAccounts.VerifyAtStartupAsync());
 
                 if (GlobalConfiguration.HasFileAccessError)
                 {
