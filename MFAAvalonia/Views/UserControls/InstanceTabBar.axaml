@@ -253,9 +253,9 @@
 
     </UserControl.Styles>
 
-    <Grid RowDefinitions="Auto,*">
-        <!-- Row 0: 标签栏 = [展开按钮(固定左)] [标签页+添加按钮] -->
-        <Grid Grid.Row="0" ColumnDefinitions="Auto,*">
+    <Grid>
+        <!-- 标签栏 = [展开按钮(固定左)] [标签页+添加按钮] -->
+        <Grid ColumnDefinitions="Auto,*">
             <Border Grid.ColumnSpan="2"
                     IsVisible="{Binding HasBackgroundImage, Source={x:Static helper:Instances.GuiSettingsUserControlModel}}"
                     Background="{DynamicResource ScenicChromeBackground}" />
@@ -308,10 +308,6 @@
             </controls:InstanceTabsControl>
         </Grid>
 
-        <!-- Row 1: 内容区域 -->
-        <ContentControl Grid.Row="1"
-                        Content="{Binding ActiveTab.View}"
-                        Margin="0" />
         <!-- 新建实例菜单 Popup，PlacementTarget 由 code-behind 动态设为 PART_AddItemButton -->
         <Popup x:Name="PresetMenuPopup"
                IsOpen="{Binding IsAddMenuOpen, Mode=TwoWay}"
