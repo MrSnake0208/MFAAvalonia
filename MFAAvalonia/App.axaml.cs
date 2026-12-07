@@ -143,10 +143,15 @@ public partial class App : Application
             base.Initialize();
             AppPaths.Initialize();
             LoggerHelper.InitializeLogger();
-            if (!IsRuntimeMissingMode && !IsTempDirMode)
+            var initializeFramework = !IsRuntimeMissingMode && !IsTempDirMode;
+            if (initializeFramework)
             {
                 YuanHubAccounts.Initialize();
                 DesktopConfigMigration.Run();
+            }
+            ConfigurationManager.Initialize();
+            if (initializeFramework)
+            {
                 _ = MaaProcessor.Toolkit;
                 _ = MaaProcessor.Global;
                 MaaProcessor.StartInterfacePreload();
@@ -156,7 +161,6 @@ public partial class App : Application
                 message => LoggerHelper.Warning(message));
             AvaloniaXamlLoader.Load(this);
             LanguageHelper.Initialize();
-            ConfigurationManager.Initialize();
             SystemSleepHelper.ApplyPreventSleep();
             FontService.Initialize();
 

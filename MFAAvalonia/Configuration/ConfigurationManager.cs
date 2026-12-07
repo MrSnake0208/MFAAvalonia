@@ -72,7 +72,8 @@ public static class ConfigurationManager
         finally { _applyingProfilePreferences = previous; }
     }
 
-    public static AvaloniaList<MFAConfiguration> Configs { get; } = LoadConfigurations();
+    // Startup logging can read the configuration name before the desktop migrations run.
+    public static AvaloniaList<MFAConfiguration> Configs { get; } = new();
 
     public static event Action<string>? ConfigurationSwitched;
 
@@ -92,6 +93,8 @@ public static class ConfigurationManager
 
     public static void Initialize()
     {
+        if (Configs.Count == 0)
+            Configs.AddRange(LoadConfigurations());
         LoggerHelper.Info("当前配置：" + GetCurrentConfiguration());
     }
 
